@@ -1,0 +1,249 @@
+<view class="workspace">
+  <view class="nav">
+    <view class="brand"><image class="mark" src="/assets/stellar-logo.png" mode="aspectFit"></image><view class="brand-name"><text>流光智能探店</text><text class="brand-caption">STELLAR GEN</text></view></view>
+    <view class="navlinks">
+      <button class="link {{screen === 'templates' ? 'selected' : ''}}" bindtap="showTemplates" disabled="{{busy || !loaded}}">模板</button>
+      <button class="link {{screen === 'create' ? 'selected' : ''}}" bindtap="showCreate" disabled="{{busy}}">制作</button>
+      <button class="link {{screen === 'history' ? 'selected' : ''}}" bindtap="showHistory" disabled="{{busy}}">我的作品</button>
+    </view>
+  </view>
+  <view class="notice" tt:if="{{mode === 'preview'}}">本地预览 · 静态网红与配音</view>
+  <button tt:if="{{screen === 'create' && step > 0}}" class="back link" bindtap="saveStep" disabled="{{busy}}">‹ 保存并返回总览</button>
+  <view tt:if="{{screen === 'job' || (screen === 'create' && loaded && step > 0)}}" class="guide">
+    <image src="{{'/assets/guide-' + (screen === 'job' ? 5 : step) + '.jpg'}}" mode="aspectFill"></image>
+    <view class="guide-text">
+      <text class="tag">示例图</text>
+      <text class="guide-title">{{guides[screen === 'job' ? 4 : step - 1].title}}</text>
+      <text class="muted">{{guides[screen === 'job' ? 4 : step - 1].detail}}</text>
+    </view>
+  </view>
+  <block tt:if="{{screen === 'create'}}">
+    <block tt:if="{{!loaded}}">
+      <view class="heading"><text class="title">探店视频工作区</text></view>
+      <button class="primary wide" bindtap="retryLoad">{{mode === 'live' ? '登录并打开工作区' : '重新连接'}}</button>
+    </block>
+    <block tt:elif="{{step === 0}}">
+      <view class="heading"><text class="title">探店视频工作区</text><text class="muted">按任意顺序填写，保存后随时回来补充。</text></view>
+      <text class="template-current" tt:if="{{activeTemplate}}">正在复刻 · {{activeTemplate.name}}</text>
+      <view class="overview">
+        <button tt:for="{{steps}}" tt:key="*this" class="overview-row" data-step="{{index + 1}}" bindtap="go" disabled="{{busy}}">
+          <text class="step-number">{{index + 1}}</text><text class="step-name">{{item}}</text><text class="step-status">{{summary[index]}}</text><text class="step-arrow">›</text>
+        </button>
+      </view>
+    </block>
+    <block tt:elif="{{step === 1}}">
+      <view class="heading"><text class="title">建立门店档案</text><text class="muted">保存一次，以后拍不同产品可以直接复用。</text></view>
+      <view class="panel fields">
+        <view class="field"><text>门店名称</text><input data-key="store.name" value="{{store.name}}" maxlength="20" bindinput="field" disabled="{{busy}}" placeholder="例如 河岸咖啡"></input></view>
+        <view class="field"><text>门店地址 <text class="muted">选填</text></text><input data-key="store.address" value="{{store.address}}" maxlength="60" bindinput="field" disabled="{{busy}}" placeholder="例如 湖滨路 18 号"></input></view>
+        <view class="field"><text>环境介绍 <text class="muted">选填</text></text><textarea data-key="store.intro" value="{{store.intro}}" maxlength="80" bindinput="field" disabled="{{busy}}" placeholder="例如 有靠窗座位，下午光线很好"></textarea></view>
+      </view>
+      <view class="panel">
+        <view class="panel-head"><text>环境照片</text><text class="muted">{{environment.length}} / 6</text></view>
+        <view class="film" tt:if="{{environment.length}}">
+          <view tt:for="{{environment}}" tt:key="id" class="shot">
+            <image src="{{item.url}}" mode="aspectFill"></image>
+            <button class="remove" data-id="{{item.id}}" bindtap="removeEnvironment" disabled="{{busy}}" aria-label="移除门店照片">×</button>
+          </view>
+        </view>
+        <view class="actions upload">
+          <button class="secondary" data-kind="environment" data-source="camera" bindtap="pick" disabled="{{busy || environment.length >= 6}}">手机拍摄</button>
+          <button class="secondary" data-kind="environment" data-source="album" bindtap="pick" disabled="{{busy || environment.length >= 6}}">从相册添加</button>
+          <button class="primary" data-kind="environment" bindtap="pickScreenshot" disabled="{{busy || environment.length >= 6}}">从截图提取</button>
+        </view>
+        <button tt:if="{{dianpingImport}}" class="secondary wide" data-kind="environment" bindtap="importDianping" disabled="{{busy || environment.length >= 6}}">从点评导入门头</button>
+        <text class="muted small">在大众点评打开门店照片并截屏，回到这里选择截图。</text>
+      </view>
+      <view class="actions"><button class="secondary" bindtap="saveStep" disabled="{{busy}}">保存并返回</button><button tt:if="{{activeTemplate}}" class="primary" data-advance="true" bindtap="saveStep" disabled="{{busy}}">保存并继续</button></view>
+    </block>
+    <block tt:elif="{{step === 2}}">
+      <view class="heading"><text class="title">选择主推菜品</text><text class="muted">可从菜品库选用，或提取点评截图里的菜品图。</text></view>
+      <view class="panel" tt:if="{{products.length}}">
+        <view class="panel-head"><text>我的产品库</text><button class="link" bindtap="newProduct" disabled="{{busy}}">＋ 新产品</button></view>
+        <button tt:for="{{products}}" tt:key="id" class="row" data-id="{{item.id}}" bindtap="selectProduct" disabled="{{busy}}">
+          <text>{{item.name || '未命名产品'}}</text><text class="{{productId === item.id ? 'ready' : 'muted'}}">{{productId === item.id ? '当前产品' : item.photos.length + ' 张图 ›'}}</text>
+        </button>
+      </view>
+      <view class="panel fields">
+        <view class="field"><text>产品或菜品名称</text><input data-key="product.name" value="{{product.name}}" maxlength="20" bindinput="field" disabled="{{busy}}" placeholder="例如 桂花拿铁"></input></view>
+        <view class="field"><text>确认过的卖点 <text class="muted">选填</text></text><input data-key="product.detail" value="{{product.detail}}" maxlength="36" bindinput="field" disabled="{{busy}}" placeholder="例如 使用自制桂花糖浆"></input></view>
+        <view class="film" tt:if="{{product.photos.length}}">
+          <view tt:for="{{product.photos}}" tt:key="id" class="shot">
+            <image src="{{item.url}}" mode="aspectFill"></image>
+            <button class="remove" data-id="{{item.id}}" bindtap="removeProductPhoto" disabled="{{busy}}" aria-label="移除产品图">×</button>
+            <text class="shot-label" tt:if="{{item.generated}}">AI 示意</text>
+          </view>
+        </view>
+        <button class="secondary wide" data-kind="product" data-source="album" bindtap="pick" disabled="{{busy || product.photos.length >= 6}}">从相册添加产品图</button>
+        <button class="primary wide" data-kind="product" bindtap="pickScreenshot" disabled="{{busy || product.photos.length >= 6}}">从截图提取</button>
+        <button tt:if="{{dianpingImport}}" class="secondary wide" data-kind="product" bindtap="importDianping" disabled="{{busy || product.photos.length >= 6}}">从点评导入菜品图</button>
+        <view class="field"><text>AI 生成产品图</text><textarea data-key="productPrompt" value="{{productPrompt}}" maxlength="300" bindinput="field" disabled="{{busy || !imageAI}}" placeholder="描述产品外观、摆盘或背景"></textarea></view>
+        <text class="muted small">{{imageAI ? '生成图会标注为 AI 商品示意。' : '接通百炼图像服务后可生成。'}}</text>
+        <button class="secondary wide" data-kind="product" bindtap="generateImage" disabled="{{busy || !imageAI}}">生成产品图</button>
+      </view>
+      <view class="actions"><button class="secondary" bindtap="saveStep" disabled="{{busy}}">保存并返回</button><button tt:if="{{activeTemplate}}" class="primary" data-advance="true" bindtap="saveStep" disabled="{{busy}}">保存并继续</button></view>
+    </block>
+    <block tt:elif="{{step === 3}}">
+      <view class="heading"><text class="title">为视频选个主角</text><text class="muted">预置出镜形象可以加入个人网红库。</text></view>
+      <view class="panel fields">
+        <view class="panel-head"><text>{{onlySaved ? '我的网红库' : '全部出镜形象'}}</text><button class="link" bindtap="toggleLibrary">{{onlySaved ? '看全部' : '我的网红库'}}</button></view>
+        <view class="filters" tt:if="{{!onlySaved}}">
+          <picker range="{{filters.style}}" value="{{filterIndexes.style}}" data-key="style" bindchange="filterChange"><view>{{filters.style[filterIndexes.style]}} ▾</view></picker>
+          <picker range="{{filters.gender}}" value="{{filterIndexes.gender}}" data-key="gender" bindchange="filterChange"><view>{{filters.gender[filterIndexes.gender]}} ▾</view></picker>
+          <picker range="{{filters.age}}" value="{{filterIndexes.age}}" data-key="age" bindchange="filterChange"><view>{{filters.age[filterIndexes.age]}} ▾</view></picker>
+          <picker range="{{filters.look}}" value="{{filterIndexes.look}}" data-key="look" bindchange="filterChange"><view>{{filters.look[filterIndexes.look]}} ▾</view></picker>
+          <picker range="{{filters.skin}}" value="{{filterIndexes.skin}}" data-key="skin" bindchange="filterChange"><view>{{filters.skin[filterIndexes.skin]}} ▾</view></picker>
+        </view>
+        <view class="hosts">
+          <button tt:for="{{visibleAvatars}}" tt:key="id" class="host {{avatarId === item.id ? 'active-host' : ''}}" data-id="{{item.id}}" bindtap="selectAvatar" disabled="{{busy}}">
+            <image src="{{item.url}}" mode="aspectFill"></image>
+            <view class="host-info">
+              <text class="host-name">{{item.name}}{{item.saved ? ' ★' : ''}}</text><text class="small">{{item.description}}</text>
+              <text class="small" tt:if="{{item.style}}">{{item.style}}</text>
+            </view>
+          </button>
+        </view>
+        <text class="muted" tt:if="{{!visibleAvatars.length}}">这里暂无形象。</text>
+        <button class="secondary wide" bindtap="saveAvatar" disabled="{{busy}}" tt:if="{{selectedPreset}}">{{selectedPreset.saved ? '取消收藏' : '加入我的网红库'}} · {{selectedPreset.name}}</button>
+      </view>
+      <view class="panel fields">
+        <view class="panel-head">口播语言</view>
+        <view class="filters">
+          <button tt:for="{{languages}}" tt:key="id" class="chip {{language === item.id ? 'active-chip' : ''}}" data-id="{{item.id}}" bindtap="chooseLanguage" disabled="{{busy}}">{{item.name}}</button>
+        </view>
+        <view class="fields">
+          <view class="field"><text>音色</text><picker range="{{voices}}" range-key="name" value="{{voiceIndex}}" bindchange="chooseVoice" disabled="{{busy}}"><view>{{voices[voiceIndex].name}} ▾</view></picker></view>
+          <view class="field" tt:if="{{language === 'zh'}}"><text>方言口音</text><picker range="{{accents}}" range-key="label" value="{{accentIndex}}" bindchange="chooseAccent" disabled="{{busy}}"><view>{{accents[accentIndex].label}} ▾</view></picker></view>
+          <button class="secondary wide" bindtap="importPortrait" disabled="{{busy}}">导入授权出镜照片</button>
+          <button class="primary wide" data-kind="avatar" bindtap="pickScreenshot" disabled="{{busy}}">从截图提取</button>
+          <text class="muted small">在小红书打开获授权的出镜照并截屏，再选择截图。</text>
+        </view>
+        <view class="field"><text>自定义虚构网红</text><textarea data-key="avatarPrompt" value="{{avatarPrompt}}" maxlength="300" bindinput="field" disabled="{{busy || !imageAI}}" placeholder="例如 小红书咖啡探店风，短发、浅灰围裙、自然光"></textarea></view>
+        <button class="secondary wide" data-kind="avatar" bindtap="generateImage" disabled="{{busy || !imageAI}}">生成并加入网红库</button>
+        <text class="muted small" tt:if="{{!imageAI}}">接通百炼图像服务后可生成。</text>
+      </view>
+      <view class="actions"><button class="secondary" bindtap="saveStep" disabled="{{busy}}">保存并返回</button><button tt:if="{{activeTemplate}}" class="primary" data-advance="true" bindtap="saveStep" disabled="{{busy}}">保存并继续</button></view>
+    </block>
+    <block tt:elif="{{step === 4}}">
+      <view class="heading"><text class="title">写下视频想法</text><text class="muted">一句话就够。说说先拍什么、重点介绍什么、想要怎样的语气。</text></view>
+      <view class="panel fields">
+        <view class="field"><text>我的视频想法</text><textarea class="idea" data-key="idea" value="{{idea}}" maxlength="300" bindinput="field" disabled="{{busy}}" placeholder="例如 先从门头切进店内，重点拍草莓蛋糕，语气像朋友聊天"></textarea></view>
+        <text class="muted small" tt:if="{{!scriptAI}}">本地预览使用模板。接通百炼后可用 AI 优化。</text>
+        <view class="actions"><button tt:if="{{activeTemplate}}" class="secondary" data-direct="true" bindtap="draft" disabled="{{busy || !idea}}">直接使用原文</button><button class="primary" bindtap="draft" disabled="{{busy || !idea}}">{{scriptAI ? 'AI 一键优化文案' : '按模板生成口播'}}</button></view>
+      </view>
+      <view class="panel fields">
+        <view tt:for="{{labels}}" tt:key="*this" class="field"><text>{{item}}</text><textarea data-index="{{index}}" value="{{lines[index]}}" maxlength="64" bindinput="setLine" disabled="{{busy}}"></textarea></view>
+      </view>
+      <view class="actions"><button class="secondary" bindtap="saveStep" disabled="{{busy}}">保存并返回</button><button tt:if="{{activeTemplate}}" class="primary" data-advance="true" bindtap="saveStep" disabled="{{busy}}">保存并继续</button></view>
+    </block>
+    <block tt:elif="{{step === 5}}">
+      <view class="heading"><text class="title">生成探店视频</text><text class="muted">确认文案和素材，视频带旁白、字幕，可保存到手机相册。</text></view>
+      <view class="panel fields">
+        <view class="panel-head">出片内容</view>
+        <view class="muted">{{savedStore.name || '门店'}} · {{product.name || '产品'}}</view>
+        <text class="muted" tt:if="{{activeTemplate}}">{{activeTemplate.name}} · {{voices[voiceIndex].name}}</text>
+        <block tt:if="{{activeTemplate}}">
+          <block tt:for="{{activeTemplate.order}}"><view tt:if="{{lines[item]}}" class="line">{{lines[item]}}</view></block>
+        </block>
+        <block tt:else>
+          <block tt:for="{{lines}}"><view tt:if="{{item}}" class="line">{{item}}</view></block>
+        </block>
+        <view class="field" tt:if="{{videoModels.length}}">
+          <text>视频模型</text>
+          <picker range="{{videoModels}}" range-key="name" value="{{videoModelIndex}}" disabled="{{busy}}" bindchange="chooseVideoModel"><view>{{videoModels[videoModelIndex].name}} ▾</view></picker>
+        </view>
+        <view class="field" tt:if="{{checkout}}">
+          <view class="panel-head"><text>本条视频</text><text class="quote-amount">¥{{(includeTopic ? checkout.promotion : checkout.standard) / 100}}</text></view>
+          <button class="confirmation {{includeTopic ? 'checked' : ''}}" bindtap="toggleTopic" disabled="{{busy}}"><text>{{includeTopic ? '✓' : '○'}}</text>添加指定话题 {{checkout.topic}}</button>
+          <text class="muted small">添加后按活动价计算，话题会显示在成片开头。本地模拟付款。</text>
+        </view>
+        <button class="confirmation {{approved ? 'checked' : ''}}" bindtap="confirm" disabled="{{busy}}"><text>{{approved ? '✓' : '○'}}</text>我确认素材可用、内容真实</button>
+      </view>
+      <text class="error render-error" tt:if="{{message}}">{{message}}</text>
+      <view class="actions">
+        <button class="secondary" bindtap="saveStep" disabled="{{busy}}">保存并返回</button>
+        <button class="primary" bindtap="render" disabled="{{busy}}">一键生成视频</button>
+      </view>
+    </block>
+  </block>
+  <block tt:elif="{{screen === 'templates'}}">
+    <view class="heading template-heading"><text class="title">探店视频模板</text><text class="muted">先看样片，再换成自己的门店和菜品照片。</text></view>
+    <block tt:if="{{previewTemplate}}">
+      <view class="panel fields">
+        <view class="panel-head"><text>{{previewTemplate.name}}</text><button class="link" bindtap="closeTemplate">关闭</button></view>
+        <video class="movie" src="{{previewTemplate.preview}}" poster="{{previewTemplate.cover}}" controls autoplay object-fit="contain"></video>
+        <button class="primary wide" data-id="{{previewTemplate.id}}" bindtap="chooseTemplate" disabled="{{busy}}">复刻此模板</button>
+      </view>
+    </block>
+    <view class="work-grid" tt:else>
+      <view class="template-card" tt:for="{{templates}}" tt:key="id">
+        <image src="{{item.cover}}" mode="aspectFill"></image>
+        <view class="work-info">
+          <text class="work-title">{{item.name}}</text><text class="muted">{{item.category}} · {{item.rhythm}}</text>
+          <text class="muted small">{{item.flow}}</text>
+          <view class="actions">
+            <button class="secondary" data-id="{{item.id}}" bindtap="inspectTemplate" disabled="{{busy}}">看样片</button>
+            <button class="primary" data-id="{{item.id}}" bindtap="chooseTemplate" disabled="{{busy}}">复刻</button>
+          </view>
+        </view>
+      </view>
+    </view>
+    <button class="link new" bindtap="chooseTemplate" disabled="{{busy}}">从空白制作</button>
+  </block>
+  <block tt:elif="{{screen === 'history'}}">
+    <view class="heading"><text class="title">我的作品</text><text class="muted">查看进度或重新保存视频。</text></view>
+    <view class="work-grid" tt:if="{{history.length}}">
+      <button class="work-card" tt:for="{{history}}" tt:key="id" data-index="{{index}}" bindtap="selectJob">
+        <view class="work-frame">
+          <image tt:if="{{item.posterUrl}}" src="{{item.posterUrl}}" data-index="{{index}}" binderror="hideBrokenPoster" mode="aspectFit" lazy-load="{{true}}"></image>
+          <text tt:else>{{item.state === 'READY' ? '暂无缩略图' : item.status}}</text>
+        </view>
+        <view class="work-info"><text class="work-title">{{item.title}}</text><text class="{{item.state === 'READY' ? 'ready' : 'muted'}}">{{item.status}}</text></view>
+      </button>
+    </view>
+    <view class="panel muted" tt:else>还没有作品。</view>
+    <button class="primary wide" bindtap="showCreate">去制作</button>
+  </block>
+  <block tt:elif="{{job}}">
+    <view class="heading"><text class="title">{{job.title}}</text><text class="{{job.state === 'READY' ? 'ready' : 'muted'}}">{{job.status}}</text></view>
+    <block tt:if="{{job.state === 'READY'}}">
+      <video class="movie" src="{{job.videoUrl}}" controls object-fit="contain"></video>
+      <view class="panel fields">
+        <button class="primary wide" bindtap="save" disabled="{{saving}}">{{saving ? '正在保存…' : '保存到手机相册'}}</button>
+        <view class="actions">
+          <button class="secondary" bindtap="save" data-edit="true" disabled="{{saving}}">导入剪映</button>
+          <button tt:if="{{mode === 'live'}}" class="secondary" open-type="uploadDouyinVideo" disabled="{{saving}}">一键发布</button>
+          <button tt:else class="secondary" bindtap="publishHelp">一键发布</button>
+        </view>
+        <text class="muted small">剪映从相册导入。发布时在抖音确认并声明 AI 生成。</text>
+        <button tt:if="{{job.topic}}" class="secondary wide" bindtap="copyTopic">复制发布话题</button>
+      </view>
+      <button class="link new" bindtap="nextProduct">换个产品再拍一条</button>
+    </block>
+    <block tt:elif="{{job.state === 'FAILED'}}">
+      <view class="panel error">{{job.error}}</view><button class="secondary wide" bindtap="showCreate">返回制作</button>
+    </block>
+    <view class="panel muted" tt:else>可以先离开，稍后到「作品」查看进度。</view>
+  </block>
+  <text class="error" tt:if="{{message && (screen !== 'create' || step !== 5)}}">{{message}}</text>
+  <text class="muted small" tt:if="{{busy}}">处理中，请稍候…</text>
+  <view class="screenshot-mask" tt:if="{{screenshot}}">
+    <scroll-view scroll-y="{{true}}" class="screenshot-sheet">
+      <view class="panel-head"><text>提取截图里的图片</text><button class="link" bindtap="closeScreenshot" disabled="{{busy}}">关闭</button></view>
+      <view class="screenshot-picture" style="width:{{screenshot.previewWidth}}rpx;height:{{screenshot.previewHeight}}rpx;">
+        <image src="{{screenshot.imageUrl}}" mode="scaleToFill"></image>
+        <view class="screenshot-box" style="left:{{screenshot.box.left}}%;top:{{screenshot.box.top}}%;width:{{screenshot.box.right - screenshot.box.left}}%;height:{{screenshot.box.bottom - screenshot.box.top}}%;"></view>
+      </view>
+      <text class="muted small">{{screenshot.detected ? '检查自动识别的区域后导入。' : '没有识别到独立图片，可以微调后导入。'}}</text>
+      <view class="filters screenshot-choices">
+        <button tt:for="{{screenshot.regions}}" class="chip {{screenshot.index === index ? 'active-chip' : ''}}" data-index="{{index}}" bindtap="chooseScreenshotRegion" disabled="{{busy}}">区域 {{index + 1}}</button>
+      </view>
+      <button class="link" bindtap="toggleCrop" disabled="{{busy}}">{{screenshot.adjust ? '收起微调' : '微调裁剪范围'}}</button>
+      <view class="fields" tt:if="{{screenshot.adjust}}">
+        <view tt:for="{{cropEdges}}" tt:key="id" class="field"><text>{{item.name}}</text><slider min="0" max="100" value="{{screenshot.box[item.id]}}" data-edge="{{item.id}}" bindchange="adjustCrop" disabled="{{busy}}"></slider></view>
+      </view>
+      <text class="small ready" tt:if="{{screenshot.message}}">{{screenshot.message}}</text>
+      <button class="primary wide screenshot-submit" bindtap="saveScreenshot" disabled="{{busy}}">{{busy ? '正在提取…' : '导入选框图片'}}</button>
+    </scroll-view>
+  </view>
+</view>

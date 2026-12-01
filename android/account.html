@@ -1,0 +1,40 @@
+<dialog id="android-account" aria-labelledby="account-title">
+  <div class="account-page">
+    <header class="account-header">
+      <button type="button" id="account-close" class="account-close" aria-label="关闭账户与充值" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+      <span>流光智能探店</span>
+    </header>
+    <div class="account-heading">
+      <h1 id="account-title">账户与充值</h1>
+      <p>按次付费，不订阅，不自动续费。</p>
+    </div>
+    <section class="account-card account-balance" aria-label="钱包" aria-live="polite">
+      <p id="account-wallet-balance">可用余额：暂不可查</p>
+      <p id="account-wallet-usage" hidden></p>
+    </section>
+    <section class="account-card" aria-labelledby="account-rates-title">
+      <h2 id="account-rates-title">生成价格</h2>
+      <dl class="account-rates">
+        <div><dt>AI 生图</dt><dd><strong>¥1</strong><span> / 张</span></dd></div>
+        <div class="video-rates"><dt>AI 视频</dt><dd><ul aria-label="按时长定价">
+          <li><span>15 秒</span> <strong>¥9.9</strong><span> / 条</span></li>
+          <li><span>30 秒</span> <strong>¥19.9</strong><span> / 条 · 暂未开放</span></li>
+          <li><span>1 分钟</span> <strong>¥39.9</strong><span> / 条 · 暂未开放</span></li>
+        </ul></dd></div>
+      </dl>
+    </section>
+    <footer id="account-payment-footer" class="account-payment" tabindex="-1">
+      <p id="account-payment-amount" hidden></p>
+      <button type="button" id="account-recharge" class="primary" aria-describedby="account-payment-note account-terms" disabled>充值</button>
+      <p id="account-payment-note" role="status" aria-live="polite">支付宝充值暂未开通，不会扣款。</p>
+      <h2 id="account-notice" tabindex="-1">充值须知</h2>
+      <label id="account-terms" class="account-consent">
+        <input id="account-agree" type="checkbox">
+        <span>我已阅读并同意服务条款：充值金额以确认页为准，支付是否成功以服务端确认结果为准。AI 生成内容可能不准确，使用或发布前请自行核对，并确保上传素材已获授权。上述说明不影响您依法享有的权利。</span>
+      </label>
+      <p class="account-copyright">© 星造娱乐传媒(深圳)有限公司 版权所有</p>
+    </footer>
+  </div>
+</dialog>

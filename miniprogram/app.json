@@ -1,0 +1,10 @@
+{
+  "pages": ["pages/studio/index"],
+  "publishVideoHookPriorityList": ["onUploadDouyinVideo", "onShareAppMessage"],
+  "window": {
+    "navigationBarTitleText": "流光智能探店",
+    "navigationBarBackgroundColor": "#f3f5ff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f7f8ff"
+  }
+}

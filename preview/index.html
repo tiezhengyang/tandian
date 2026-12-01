@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>流光智能探店</title>
+  <link rel="icon" type="image/png" href="/studio-assets/stellar-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <a class="brand" href="/" aria-label="流光智能探店首页"><img class="mark" src="/studio-assets/stellar-logo.png" alt="" width="44" height="44"><span class="brand-name"><strong>流光智能探店</strong><small>STELLAR GEN</small></span></a>
+      <nav aria-label="工作区">
+        <button id="nav-templates" class="nav-item" aria-pressed="true">模板</button>
+        <button id="nav-create" class="nav-item" aria-pressed="false">制作</button>
+        <button id="nav-history" class="nav-item" aria-pressed="false">我的作品</button>
+      </nav>
+    </header>
+    <main>
+      <button id="back" class="text-button back" hidden>‹ 保存并返回总览</button>
+      <div class="editor">
+      <div class="content">
+      <section id="templates" aria-labelledby="templates-title">
+        <div class="heading template-heading"><h1 id="templates-title">探店视频模板</h1><p>先看样片，再换成自己的门店和菜品照片。</p></div>
+        <div class="template-grid" id="template-list"></div>
+        <button id="blank-project" class="text-button">从空白制作</button>
+        <dialog id="template-dialog" aria-labelledby="template-preview-title">
+          <div class="split"><h2 id="template-preview-title"></h2><button id="close-template" class="text-button">关闭</button></div>
+          <video id="template-preview" controls playsinline muted autoplay preload="metadata"></video>
+          <p id="template-preview-status" class="hint" role="status" hidden></p>
+          <button id="use-preview" class="primary block">复刻此模板</button>
+        </dialog>
+      </section>
+      <section data-stage="0" aria-labelledby="overview-title" hidden>
+        <div class="heading"><h1 id="overview-title">探店视频工作区</h1><p>按任意顺序填写，保存后随时回来补充。</p></div>
+        <p class="active-template" id="active-template" hidden></p>
+        <nav id="steps" class="overview" aria-label="制作步骤">
+          <button data-step="1" disabled><span class="step-number">1</span><strong>门店资料</strong><span class="step-status">待填写</span><span aria-hidden="true">›</span></button>
+          <button data-step="2" disabled><span class="step-number">2</span><strong>产品或菜品</strong><span class="step-status">待填写</span><span aria-hidden="true">›</span></button>
+          <button data-step="3" disabled><span class="step-number">3</span><strong>AI 网红</strong><span class="step-status">待选择</span><span aria-hidden="true">›</span></button>
+          <button data-step="4" disabled><span class="step-number">4</span><strong>口播文案</strong><span class="step-status">待填写</span><span aria-hidden="true">›</span></button>
+          <button data-step="5" disabled><span class="step-number">5</span><strong>生成视频</strong><span class="step-status">检查素材并生成</span><span aria-hidden="true">›</span></button>
+        </nav>
+      </section>
+      <section id="store" data-stage="1" hidden>
+        <div class="heading step-heading"><div><h1>建立门店档案</h1><p>保存一次，以后拍不同产品可以直接复用。</p></div><button type="button" class="text-button tutorial-button" data-tutorial="1">视频教程</button></div>
+        <form id="store-form">
+          <div class="panel">
+            <h2>门店信息</h2>
+            <label>门店名称<input name="name" maxlength="20" placeholder="例如 河岸咖啡"></label>
+            <label>门店地址 <span>选填</span><input name="address" maxlength="60" placeholder="例如 湖滨路 18 号"></label>
+            <label>环境介绍 <span>选填</span><textarea name="intro" maxlength="80" placeholder="例如 有靠窗座位，下午光线很好"></textarea></label>
+          </div>
+          <div class="panel">
+            <div class="split"><h2>环境照片</h2><span id="environment-count" class="hint">0 / 6</span></div>
+            <div class="film" id="environment-film"></div>
+            <input id="environment-files" type="file" accept="image/jpeg,image/png" multiple hidden>
+            <input id="camera-files" type="file" accept="image/*" capture="environment" hidden>
+            <div class="action-row">
+              <button class="secondary" type="button" id="camera">手机拍摄</button>
+              <button class="secondary" type="button" id="album">从相册添加</button>
+              <button class="primary" type="button" data-screenshot="environment">从截图提取</button>
+              <button class="secondary" type="button" id="dianping-store" hidden>从点评导入门头</button>
+            </div>
+            <p class="hint">在大众点评打开门店照片并截屏，回到这里选择截图。</p>
+          </div>
+          <div class="action-row"><button id="save-store" class="secondary">保存并返回</button><button data-advance class="primary" hidden>保存并继续</button></div>
+        </form>
+      </section>
+      <section id="products" data-stage="2" hidden>
+        <div class="heading step-heading"><div><h1>选择主推菜品</h1><p>可从菜品库选用，或提取点评截图里的菜品图。</p></div><button type="button" class="text-button tutorial-button" data-tutorial="2">视频教程</button></div>
+        <div class="panel">
+          <div class="split"><h2>我的产品库</h2><button id="new-product" class="text-button">＋ 新产品</button></div>
+          <div id="product-list" class="history"></div>
+        </div>
+        <form id="product-form" class="panel">
+          <label>产品或菜品名称<input name="name" maxlength="20" placeholder="例如 桂花拿铁"></label>
+          <label>确认过的卖点 <span>选填</span><input name="detail" maxlength="36" placeholder="例如 使用自制桂花糖浆"></label>
+          <div class="film" id="product-film"></div>
+          <input id="product-files" type="file" accept="image/jpeg,image/png" multiple hidden>
+          <div class="action-row">
+            <button class="primary" type="button" data-screenshot="product">从截图提取</button>
+            <button class="secondary" type="button" id="dianping-dish" hidden>从点评导入菜品图</button>
+          </div>
+          <label>AI 生成产品图<textarea id="product-prompt" maxlength="300" placeholder="描述产品外观、摆盘或背景"></textarea></label>
+          <p class="hint" data-ai-hint>出片服务启用 AI 生图后可用。</p>
+          <button type="button" id="generate-product" class="secondary ai-button">生成产品图</button>
+          <div class="action-row stage-action"><button id="save-product" class="secondary">保存并返回</button><button data-advance class="primary" hidden>保存并继续</button></div>
+        </form>
+      </section>
+      <section id="avatars" data-stage="3" hidden>
+        <div class="heading step-heading"><div><h1>选择出镜形象和配音</h1><p>可选 AI 网红，也可使用已经获得本人授权的照片。</p></div><button type="button" class="text-button tutorial-button" data-tutorial="3">视频教程</button></div>
+        <div class="panel">
+          <div class="split"><h2 id="host-library-title">全部出镜形象</h2><button id="host-library" class="text-button">我的网红库</button></div>
+          <div class="filters" id="host-filters">
+            <select data-filter="style" aria-label="筛选风格"><option value="">不限风格</option><option>抖音探店</option><option>小红书日常</option><option>INS 生活方式</option></select>
+            <select data-filter="gender" aria-label="筛选性别"><option value="">不限性别</option><option>女</option><option>男</option></select>
+            <select data-filter="age" aria-label="筛选年龄"><option value="">不限年龄</option><option>青年</option><option>中年</option><option>银龄</option></select>
+            <select data-filter="look" aria-label="筛选外观"><option value="">不限外观</option><option>东亚</option><option>南亚</option><option>非裔</option><option>欧洲</option><option>拉美</option></select>
+            <select data-filter="skin" aria-label="筛选肤色"><option value="">不限肤色</option><option>浅肤色</option><option>中等肤色</option><option>深肤色</option></select>
+          </div>
+          <div class="host-grid" id="host-list"></div>
+          <button class="secondary ai-button" id="save-avatar" disabled>加入我的网红库</button>
+        </div>
+        <div class="panel">
+          <div class="audio-options">
+            <label>语言<select id="language"><option value="zh">普通话</option></select></label>
+            <label>音色<select id="voice"></select></label>
+            <label>方言口音<select id="accent"></select></label>
+          </div>
+          <p id="accent-note" class="hint" hidden>连接方言配音服务后可用粤语、四川话和东北话。</p>
+          <label class="check"><input id="portrait-authorized" type="checkbox">我已获得本人用于生成视频的肖像授权</label>
+          <input id="portrait-file" type="file" accept="image/jpeg,image/png" hidden>
+          <button id="upload-portrait" class="secondary" disabled>导入授权出镜照片</button>
+          <button class="primary" type="button" data-screenshot="avatar">从截图提取</button>
+          <p class="hint">在小红书打开获授权的出镜照并截屏，再选择截图。</p>
+          <label>自定义虚构网红<textarea id="avatar-prompt" maxlength="300" placeholder="例如 小红书咖啡探店风，短发、浅灰围裙、自然光"></textarea></label>
+          <p class="hint" data-ai-hint>出片服务启用 AI 生图后可用。</p>
+          <button id="generate-avatar" class="secondary ai-button">生成并加入网红库</button>
+        </div>
+        <div class="action-row"><button id="save-host" class="secondary">保存并返回</button><button id="continue-host" data-advance class="primary" hidden>保存并继续</button></div>
+      </section>
+      <section id="copy" data-stage="4" hidden>
+        <div class="heading step-heading"><div><h1>写下视频想法</h1><p>一句话就够。说说先拍什么、重点介绍什么、想要怎样的语气。</p></div><button type="button" class="text-button tutorial-button" data-tutorial="4">视频教程</button></div>
+        <div class="panel">
+          <label>我的视频想法<textarea id="idea" class="idea" maxlength="300" placeholder="例如 先从门头切进店内，重点拍草莓蛋糕，语气像朋友聊天"></textarea></label>
+          <p class="hint" id="script-mode">当前可用模板生成文案。出片服务启用文案模型后可使用 AI 优化。</p>
+          <div class="action-row"><button id="use-original" class="secondary" hidden>直接使用原文</button><button id="draft" class="primary" disabled>按模板生成口播</button></div>
+        </div>
+        <div class="panel">
+          <h2>口播文案</h2><div id="lines"></div>
+        </div>
+        <div class="action-row"><button id="save-copy" class="secondary">保存并返回</button><button id="continue-copy" data-advance class="primary" hidden>保存并继续</button></div>
+      </section>
+      <section id="make" data-stage="5" hidden>
+        <div class="heading"><h1>生成探店视频</h1><p>确认文案和素材，生成带旁白与字幕的竖屏视频。</p></div>
+        <div class="panel">
+          <div class="split"><h2>出片素材</h2><span class="hint">点 × 仅从本条视频移除，不删除原图</span></div>
+          <div id="material-grid" class="material-grid"></div>
+          <p id="material-empty" class="hint" hidden>还没有可出片的素材，请先在门店和产品步骤添加图片。</p>
+        </div>
+        <form id="render-form" class="panel">
+          <h2>出片内容</h2><p class="hint" id="render-summary"></p>
+          <div id="review-lines"></div>
+          <label>视频模型<select id="video-model"></select></label>
+          <div class="split checkout-price"><span>本条视频</span><output id="checkout-price" aria-live="polite"></output></div>
+          <label class="check"><input id="add-topic" type="checkbox">添加指定话题 <span id="checkout-topic"></span></label>
+          <p class="hint">添加后按活动价计算，话题会显示在成片开头。本地模拟付款。</p>
+          <label class="check"><input id="approved" type="checkbox">我确认素材可用、内容真实</label>
+          <p id="render-error" role="alert" hidden></p>
+          <p id="checkout-ready" hidden><a class="secondary" id="checkout-link">打开模拟支付页</a></p>
+          <div class="action-row">
+            <button id="save-make" type="button" class="secondary">保存并返回</button>
+            <button id="render" class="primary">一键生成视频</button>
+          </div>
+        </form>
+      </section>
+      <section id="checkout" hidden>
+        <div class="heading"><h1>模拟支付</h1><p>这笔订单仅用于本地测试。</p></div>
+        <div class="panel">
+          <h2 id="order-amount">正在读取订单…</h2>
+          <p id="order-topic" class="hint" hidden></p>
+          <div class="action-row">
+            <button id="cancel-checkout" class="secondary">返回成片设置</button>
+            <button id="confirm-checkout" class="primary" disabled>模拟支付并生成</button>
+          </div>
+        </div>
+      </section>
+      <section id="history" hidden>
+        <div class="heading"><h1>我的作品</h1><p>查看进度或重新保存视频。</p></div>
+        <div class="work-grid" id="history-list"></div>
+      </section>
+      <section id="job" hidden>
+        <div class="heading"><h1 id="job-title">门店视频</h1><p id="status" role="status"></p></div>
+        <div id="result" class="result" hidden>
+          <div class="media-frame"><video id="player" controls playsinline preload="metadata"></video><img id="poster" alt="视频首帧" hidden></div>
+          <div class="panel">
+            <h2>保存与发布</h2>
+            <p id="playback-note" hidden>当前浏览器无法播放预览，可以下载 MP4 后查看。</p>
+            <div class="result-actions">
+              <button id="download" class="primary">保存到本地</button>
+              <button id="edit" class="secondary">导入剪映</button>
+              <button id="publish" class="secondary">一键发布</button>
+              <button id="copy-topic" class="secondary" hidden>复制发布话题</button>
+            </div>
+            <p class="hint">剪映从本地文件导入。一键发布在抖音真机使用。</p>
+            <button id="next" class="text-button">换个产品再拍一条</button>
+          </div>
+        </div>
+        <div id="waiting" class="panel"><p>可以先离开，稍后到「作品」查看进度。</p></div>
+      </section>
+      <p id="message" role="status" hidden></p>
+      </div>
+      </div>
+      <footer>本地预览 · 静态网红形象与配音</footer>
+    </main>
+    <input id="screenshot-file" type="file" accept="image/jpeg,image/png" hidden>
+    <dialog id="screenshot-editor" aria-labelledby="screenshot-title">
+      <div class="split">
+        <h2 id="screenshot-title">提取截图里的图片</h2>
+        <button id="screenshot-close" class="text-button">关闭</button>
+      </div>
+      <div class="screenshot-layout">
+        <div class="screenshot-picture" id="screenshot-picture">
+          <img id="screenshot-image" alt="待提取的系统截图">
+          <div id="screenshot-box" aria-hidden="true"></div>
+        </div>
+        <div class="screenshot-controls">
+          <p class="hint" id="screenshot-hint"></p>
+          <div class="action-row" id="screenshot-options"></div>
+          <details id="screenshot-adjust">
+            <summary>微调裁剪范围</summary>
+            <label>左边缘 <input type="range" min="0" max="100" data-crop="left"></label>
+            <label>上边缘 <input type="range" min="0" max="100" data-crop="top"></label>
+            <label>右边缘 <input type="range" min="0" max="100" data-crop="right"></label>
+            <label>下边缘 <input type="range" min="0" max="100" data-crop="bottom"></label>
+          </details>
+          <label class="check" id="screenshot-auth-row" hidden><input id="screenshot-authorized" type="checkbox">我已获得本人肖像授权</label>
+          <p id="screenshot-status" role="status" hidden></p>
+          <button class="primary block" id="screenshot-import">导入选框图片</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="tutorial-dialog" aria-labelledby="tutorial-title">
+      <div class="split"><h2 id="tutorial-title">视频教程</h2><button id="close-tutorial" class="text-button">关闭</button></div>
+      <video id="tutorial-video" controls playsinline preload="metadata"></video>
+      <p id="tutorial-status" class="hint" role="status" hidden></p>
+    </dialog>
+  </div>
+</body>
+</html>

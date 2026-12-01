@@ -1,0 +1,358 @@
+package com.stellargen.reels;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
+import com.alipay.sdk.app.PayTask;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final String HOST = "appassets.androidplatform.net";
+    private static final int PICK_PHOTO = 410;
+    private static final int TAKE_PHOTO = 411;
+    private static final int AURORA_TOP = Color.rgb(45, 36, 100);
+    private static final int AURORA_BASE = Color.rgb(23, 35, 68);
+    private static final int AURORA_BOTTOM = Color.rgb(22, 58, 95);
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private WebView view;
+    private ValueCallback<Uri[]> selection;
+    private Uri cameraOutput;
+    private volatile URI backend;
+    private final AtomicBoolean paying = new AtomicBoolean();
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        view = new WebView(this);
+        view.setBackgroundColor(AURORA_BASE);
+        WebView.setWebContentsDebuggingEnabled(false);
+        WebSettings settings = view.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        view.addJavascriptInterface(new StudioBridge(), "StellarNative");
+        view.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
+                return !local(request.getUrl());
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (!local(uri)) return null;
+                String path = uri.getPath();
+                if (path == null || path.equals("/")) path = "/index.html";
+                if (!path.matches("/[a-zA-Z0-9/_.-]+") || path.contains("..")) return missing();
+                try {
+                    InputStream file = getAssets().open("studio" + path);
+                    return new WebResourceResponse(mime(path), path.endsWith(".js") || path.endsWith(".html") ||
+                            path.endsWith(".css") || path.endsWith(".json") ? "UTF-8" : null, file);
+                } catch (IOException error) {
+                    return missing();
+                }
+            }
+        });
+        view.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsConfirm(WebView web, String url, String message, JsResult result) {
+                if (!local(Uri.parse(url)) || isFinishing()) {
+                    result.cancel();
+                    return true;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("确认出片")
+                    .setMessage(message)
+                    .setPositiveButton("继续", (dialog, which) -> result.confirm())
+                    .setNegativeButton("取消", (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel())
+                    .show();
+                return true;
+            }
+            @Override public boolean onShowFileChooser(WebView web, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (selection != null) selection.onReceiveValue(null);
+                selection = callback;
+                if (params.isCaptureEnabled() && params.getMode() == FileChooserParams.MODE_OPEN) {
+                    launchCamera();
+                    return true;
+                }
+                boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                Intent pick = new Intent(Build.VERSION.SDK_INT >= 33 ? MediaStore.ACTION_PICK_IMAGES : Intent.ACTION_OPEN_DOCUMENT);
+                pick.setType("image/*");
+                if (Build.VERSION.SDK_INT < 33) pick.addCategory(Intent.CATEGORY_OPENABLE);
+                if (multiple) {
+                    pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    if (Build.VERSION.SDK_INT >= 33) pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 6);
+                }
+                try {
+                    startActivityForResult(pick, PICK_PHOTO);
+                } catch (android.content.ActivityNotFoundException error) {
+                    Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    fallback.setType("image/*");
+                    fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                    fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+                    try { startActivityForResult(fallback, PICK_PHOTO); }
+                    catch (android.content.ActivityNotFoundException unavailable) {
+                        selection.onReceiveValue(null);
+                        selection = null;
+                    }
+                }
+                return true;
+            }
+        });
+        attachStudio();
+        view.loadUrl("https://" + HOST + "/");
+    }
+
+    private void attachStudio() {
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT < 30) {
+            // Android 10's framework fits the content and adjusts it for the keyboard.
+            window.setStatusBarColor(AURORA_TOP);
+            window.setNavigationBarColor(AURORA_BOTTOM);
+            window.getDecorView().setSystemUiVisibility(0);
+            setContentView(view);
+            return;
+        }
+
+        window.setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        }
+        WindowInsetsController controller = window.getInsetsController();
+        int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (controller != null) controller.setSystemBarsAppearance(0, lightBars);
+
+        FrameLayout safeRoot = new FrameLayout(this);
+        safeRoot.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] { AURORA_TOP, AURORA_BASE, AURORA_BOTTOM }));
+        safeRoot.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        boolean[] keyboardOpen = {false};
+        view.addOnLayoutChangeListener((widget, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (bottom - top != oldBottom - oldTop) {
+                view.post(() -> view.evaluateJavascript("window.StellarAndroid?.setKeyboardVisible(" + keyboardOpen[0] + ")", null));
+            }
+        });
+        safeRoot.setOnApplyWindowInsetsListener((root, insets) -> {
+            int handled = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime();
+            // The native container shrinks the WebView itself; padding a WebView does not move its page viewport.
+            Insets area = insets.getInsets(handled);
+            keyboardOpen[0] = insets.getInsets(WindowInsets.Type.ime()).bottom
+                    > insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            root.setPadding(area.left, area.top, area.right, area.bottom);
+            return new WindowInsets.Builder(insets).setInsets(handled, Insets.NONE).build();
+        });
+        setContentView(safeRoot);
+        safeRoot.requestApplyInsets();
+    }
+
+    private void launchCamera() {
+        try {
+            cameraOutput = CaptureProvider.create(this);
+            Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutput);
+            camera.setClipData(ClipData.newRawUri("camera", cameraOutput));
+            camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(camera, TAKE_PHOTO);
+        } catch (IOException | RuntimeException failure) {
+            finishCamera(false);
+            Toast.makeText(this, "无法打开相机，请从相册添加。", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void finishCamera(boolean success) {
+        Uri output = cameraOutput;
+        cameraOutput = null;
+        Uri[] files = null;
+        if (output != null) {
+            revokeUriPermission(output, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            try {
+                java.io.File photo = CaptureProvider.fileFor(this, output);
+                if (success && selection != null && photo.length() > 0) files = new Uri[] { output };
+                else photo.delete();
+            } catch (IOException ignored) { }
+        }
+        ValueCallback<Uri[]> callback = selection;
+        selection = null;
+        if (callback != null) callback.onReceiveValue(files);
+        if (success && files == null) Toast.makeText(this, "未保存拍摄照片，请重试。", Toast.LENGTH_LONG).show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == TAKE_PHOTO) { finishCamera(result == RESULT_OK); return; }
+        if (request != PICK_PHOTO || selection == null) return;
+        Uri[] files = null;
+        if (result == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                files = new Uri[data.getClipData().getItemCount()];
+                for (int i = 0; i < files.length; i++) files[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) files = new Uri[] { data.getData() };
+        }
+        selection.onReceiveValue(files);
+        selection = null;
+    }
+
+    @Override public void onBackPressed() {
+        view.evaluateJavascript("window.StellarAndroid ? window.StellarAndroid.back() : false",
+                handled -> { if (!"true".equals(handled)) super.onBackPressed(); });
+    }
+
+    @Override protected void onDestroy() {
+        if (selection != null) selection.onReceiveValue(null);
+        worker.shutdownNow();
+        view.destroy();
+        super.onDestroy();
+    }
+
+    private boolean local(Uri uri) {
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1;
+    }
+
+    private static String mime(String name) {
+        if (name.endsWith(".html")) return "text/html";
+        if (name.endsWith(".css")) return "text/css";
+        if (name.endsWith(".js")) return "application/javascript";
+        if (name.endsWith(".json")) return "application/json";
+        if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".jpg")) return "image/jpeg";
+        if (name.endsWith(".webm")) return "video/webm";
+        if (name.endsWith(".mp4")) return "video/mp4";
+        return "application/octet-stream";
+    }
+
+    private static WebResourceResponse missing() {
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", Collections.emptyMap(),
+                new ByteArrayInputStream("Not found".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private final class StudioBridge {
+        @JavascriptInterface public boolean payAlipay(String orderId, String order) {
+            if (backend == null || orderId == null || !orderId.matches("[a-zA-Z0-9_-]{8,64}") ||
+                    order == null || order.length() > 16384 || !order.contains("method=alipay.trade.app.pay") ||
+                    !order.matches("(?s).*(?:^|&)sign=[^&]+.*") || !paying.compareAndSet(false, true)) return false;
+            new Thread(() -> {
+                try {
+                    new PayTask(MainActivity.this).payV2(order, true);
+                } catch (RuntimeException unavailable) {
+                    // SDK response is never proof of payment; re-check the merchant order.
+                } finally {
+                    paying.set(false);
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) view.evaluateJavascript(
+                            "window.StellarAndroid?.onAlipayReturn('" + orderId + "')", null);
+                    });
+                }
+            }, "stellar-alipay").start();
+            return true;
+        }
+
+        @JavascriptInterface public boolean setBackend(String address) {
+            if (address.isEmpty()) { backend = null; return true; }
+            try {
+                URI parsed = URI.create(address);
+                if (!"https".equals(parsed.getScheme()) || parsed.getHost() == null || parsed.getRawUserInfo() != null ||
+                        parsed.getRawQuery() != null || parsed.getRawFragment() != null ||
+                        !(parsed.getPath().isEmpty() || "/".equals(parsed.getPath()))) return false;
+                backend = parsed;
+                return true;
+            } catch (IllegalArgumentException error) { return false; }
+        }
+
+        @JavascriptInterface public void saveVideo(String url, String title, boolean share) {
+            URI origin = backend;
+            worker.execute(() -> {
+                Uri item = null;
+                HttpURLConnection response = null;
+                try {
+                    URI target = URI.create(url);
+                    if (origin == null || !"https".equals(target.getScheme()) || target.getUserInfo() != null ||
+                            !origin.getAuthority().equalsIgnoreCase(target.getAuthority()) ||
+                            !target.getPath().matches("/media/[0-9a-f-]{36}/output\\.mp4")) throw new IOException();
+                    response = (HttpURLConnection) target.toURL().openConnection();
+                    response.setInstanceFollowRedirects(false);
+                    response.setConnectTimeout(15000);
+                    response.setReadTimeout(45000);
+                    if (response.getResponseCode() != 200 || !"video/mp4".equalsIgnoreCase(response.getContentType())) {
+                        throw new IOException();
+                    }
+                    ContentValues data = new ContentValues();
+                    String name = title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+                    if (name.isEmpty()) name = "流光智能探店";
+                    data.put(MediaStore.Video.Media.DISPLAY_NAME, name + ".mp4");
+                    data.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+                    data.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/StellarGen");
+                    data.put(MediaStore.Video.Media.IS_PENDING, 1);
+                    item = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, data);
+                    if (item == null) throw new IOException();
+                    try (InputStream input = response.getInputStream(); OutputStream output = getContentResolver().openOutputStream(item)) {
+                        if (output == null) throw new IOException();
+                        byte[] buffer = new byte[16384];
+                        long bytes = 0;
+                        for (int count; (count = input.read(buffer)) != -1;) {
+                            bytes += count;
+                            if (bytes > 32L * 1024 * 1024) throw new IOException();
+                            output.write(buffer, 0, count);
+                        }
+                        if (bytes == 0) throw new IOException();
+                    }
+                    data.clear();
+                    data.put(MediaStore.Video.Media.IS_PENDING, 0);
+                    getContentResolver().update(item, data, null, null);
+                    Uri saved = item;
+                    runOnUiThread(() -> {
+                        Toast.makeText(MainActivity.this, "已保存到相册", Toast.LENGTH_SHORT).show();
+                        if (share) {
+                            Intent send = new Intent(Intent.ACTION_SEND);
+                            send.setType("video/mp4");
+                            send.putExtra(Intent.EXTRA_STREAM, saved);
+                            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(Intent.createChooser(send, "分享探店视频"));
+                        }
+                    });
+                } catch (Exception error) {
+                    if (item != null) getContentResolver().delete(item, null, null);
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "保存失败，请刷新作品后重试", Toast.LENGTH_LONG).show());
+                } finally {
+                    if (response != null) response.disconnect();
+                }
+            });
+        }
+    }
+}
