@@ -36,7 +36,7 @@ function current(id, owner) {
   return entry;
 }
 
-function register(app, upload, savePhoto) {
+function register(app, upload, savePhoto, isBanned) {
   const error = (res, status, message) => res.status(status).json({ message });
   app.post('/api/studio/screenshots', upload.single('image'), async (req, res) => {
     if (!req.file) return error(res, 400, formatError);
@@ -77,7 +77,7 @@ function register(app, upload, savePhoto) {
   app.get('/screenshot-media/:id', (req, res) => {
     const { id } = req.params;
     const entry = verify(req.query.token, 'screenshot') === id && current(id);
-    if (!entry) return error(res, 404, '截图预览已结束。');
+    if (!entry || isBanned(entry.owner)) return error(res, 404, '截图预览已结束。');
     res.set('Cache-Control', 'private, no-store');
     res.type('jpg').send(entry.jpeg);
   });

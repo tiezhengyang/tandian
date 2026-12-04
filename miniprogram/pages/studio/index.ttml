@@ -192,21 +192,33 @@
   </block>
   <block tt:elif="{{screen === 'history'}}">
     <view class="heading"><text class="title">我的作品</text><text class="muted">查看进度或重新保存视频。</text></view>
+    <view class="panel fields">
+      <button class="secondary" bindtap="toggleBenefits" disabled="{{busy}}">{{benefitsOpen ? '收起账户信息' : '我的积分、会员与联系电话'}}</button>
+      <block tt:if="{{benefitsOpen && benefits}}">
+        <text>积分 {{benefits.points}} · {{benefits.memberActive ? benefits.memberLabel : '普通用户'}}{{benefitsExpiry}}</text>
+        <text>联系电话 {{benefits.contactMasked || '未提供'}}</text>
+        <input type="number" maxlength="11" value="{{contactInput}}" bindinput="inputContact" placeholder="新的 11 位联系手机号"></input>
+        <checkbox-group bindchange="consentContact"><label><checkbox value="allow" checked="{{contactConsent}}"></checkbox>我同意向运营提供此号码，用于账户服务与售后联系。</label></checkbox-group>
+        <button class="secondary" bindtap="saveContact" disabled="{{busy}}">保存联系电话</button>
+        <button tt:if="{{benefits.contactMasked}}" class="secondary" data-remove="1" bindtap="saveContact" disabled="{{busy}}">撤回并删除号码</button>
+      </block>
+    </view>
     <view class="work-grid" tt:if="{{history.length}}">
       <button class="work-card" tt:for="{{history}}" tt:key="id" data-index="{{index}}" bindtap="selectJob">
         <view class="work-frame">
-          <image tt:if="{{item.posterUrl}}" src="{{item.posterUrl}}" data-index="{{index}}" binderror="hideBrokenPoster" mode="aspectFit" lazy-load="{{true}}"></image>
-          <text tt:else>{{item.state === 'READY' ? '暂无缩略图' : item.status}}</text>
+          <image tt:if="{{item.posterUrl && !item.deliveryHeld}}" src="{{item.posterUrl}}" data-index="{{index}}" binderror="hideBrokenPoster" mode="aspectFit" lazy-load="{{true}}"></image>
+          <text tt:else>{{item.deliveryHeld ? '预览暂停' : item.state === 'READY' ? '暂无缩略图' : item.status}}</text>
         </view>
-        <view class="work-info"><text class="work-title">{{item.title}}</text><text class="{{item.state === 'READY' ? 'ready' : 'muted'}}">{{item.status}}</text></view>
+        <view class="work-info"><text class="work-title">{{item.title}}</text><text class="{{item.state === 'READY' && !item.deliveryHeld ? 'ready' : 'muted'}}">{{item.status}}</text></view>
       </button>
     </view>
     <view class="panel muted" tt:else>还没有作品。</view>
     <button class="primary wide" bindtap="showCreate">去制作</button>
   </block>
   <block tt:elif="{{job}}">
-    <view class="heading"><text class="title">{{job.title}}</text><text class="{{job.state === 'READY' ? 'ready' : 'muted'}}">{{job.status}}</text></view>
-    <block tt:if="{{job.state === 'READY'}}">
+    <view class="heading"><text class="title">{{job.title}}</text><text class="{{job.state === 'READY' && !job.deliveryHeld ? 'ready' : 'muted'}}">{{job.status}}</text></view>
+    <view class="panel muted" tt:if="{{job.deliveryHeld}}">此视频已暂停预览和下载，恢复交付后可继续保存。</view>
+    <block tt:elif="{{job.state === 'READY'}}">
       <video class="movie" src="{{job.videoUrl}}" controls object-fit="contain"></video>
       <view class="panel fields">
         <button class="primary wide" bindtap="save" disabled="{{saving}}">{{saving ? '正在保存…' : '保存到手机相册'}}</button>

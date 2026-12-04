@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createServer } = require('node:net');
+const { DatabaseSync } = require('node:sqlite');
 
 const exec = promisify(execFile);
 test('preview uploads three real images and delivers a signed vertical video with audio and AIGC metadata', { timeout: 100000 }, async () => {
@@ -45,7 +46,33 @@ test('preview uploads three real images and delivers a signed vertical video wit
     });
     const empty = await loadCatalog(token);
     assert.deepEqual([empty.store, empty.environment, empty.products, empty.draft], [null, [], [], null]);
-    assert.equal(empty.templates.length, 3);
+    assert.equal(empty.templates.length, 16);
+    assert.equal(empty.templates[0].id, 'viral-food-15s');
+    assert.equal(empty.templates[0].duration, 15);
+    const presenterTemplate = empty.templates.find(item => item.id === 'food-host-guide-v1');
+    assert.deepEqual(presenterTemplate.presenterRemix, {
+      duration: 15, aspectRatio: '9:16', shots: [
+        { role: 'presenter', start: 0, end: 8 }, { role: 'environment', start: 8, end: 11 }, { role: 'product', start: 11, end: 15 },
+      ],
+    });
+    const host = presenterTemplate.fixedRemix;
+    assert.deepEqual([host.audioSource, host.duration, host.processSeconds], ['process', 15, 15]);
+    assert.deepEqual(host.slots.map(slot => [slot.id, slot.endFrame]), [['process', 240], ['environment', 330], ['product', 450]]);
+    for (const { id } of host.slots) {
+      const example = await fetch(host.exampleMedia[id], { method: 'HEAD' });
+      assert.equal(example.status, 200);
+      assert.ok(Number(example.headers.get('content-length')) > 0);
+    }
+    const visit = empty.templates.find(item => item.id === 'restaurant-visit-v1').fixedRemix;
+    assert.deepEqual([visit.duration, visit.aspectRatio, visit.processSeconds, visit.fps], [15, '9:16', 5.4, 30]);
+    assert.deepEqual(visit.slots.map(slot => [slot.id, slot.startFrame, slot.endFrame]), [
+      ['environment', 0, 105], ['interior', 105, 210], ['process', 210, 372], ['product', 372, 450],
+    ]);
+    for (const { id } of visit.slots) assert.equal((await fetch(visit.exampleMedia[id])).status, 200);
+    const fixed = empty.templates.find(item => item.id === 'coffee-counter-v1').fixedRemix;
+    assert.deepEqual([fixed.duration, fixed.aspectRatio, fixed.processSeconds, fixed.fps], [8, '9:16', 3.2, 30]);
+    assert.deepEqual(fixed.slots.map(slot => [slot.id, slot.startFrame, slot.endFrame]),
+      [['environment', 0, 72], ['process', 72, 168], ['product', 168, 240]]);
     assert.equal(empty.dianpingImport, false);
     assert.equal((await post('/api/studio/dianping/photo', { kind: 'environment', authorized: true }, token)).status, 403);
     assert.deepEqual(empty.templates[0].order, [0, 2, 1]);
@@ -184,11 +211,11 @@ test('preview uploads three real images and delivers a signed vertical video wit
     assert.equal(JSON.parse(probe.format.tags.AIGC).AIGC.ProduceID, id);
     const history = await (await call('/api/jobs', { headers: { Authorization: 'Bearer ' + token } })).json();
     assert.equal(history.length, 1);
-    const createProduct = (name, index) => post('/api/studio/products', {
-      name, photos: [photos[index].typed],
+    const createProduct = (name, ...indexes) => post('/api/studio/products', {
+      name, photos: indexes.map(index => photos[index].typed),
     }, token);
     const coffee = await (await createProduct('桂花拿铁', 1)).json();
-    const cake = await (await createProduct('柠檬蛋糕', 2)).json();
+    const cake = await (await createProduct('柠檬蛋糕', 2, 1)).json();
     assert.notEqual(coffee.id, cake.id);
     const catalog = await (await call('/api/studio', { headers: { Authorization: 'Bearer ' + token } })).json();
     assert.equal(catalog.store.name, facts.shop);
@@ -213,18 +240,37 @@ test('preview uploads three real images and delivers a signed vertical video wit
     assert.equal(saveAvatar.status, 200);
     assert.ok((await loadCatalog(token)).avatars.find(avatar => avatar.id === 'host-chen').saved);
     assert.equal((await loadCatalog(stranger)).avatars.find(avatar => avatar.id === 'host-chen').saved, false);
+    const extra = new FormData();
+    extra.append('image', new Blob([await readFile('miniprogram/assets/guide-1.jpg')], { type: 'image/jpeg' }), 'extra.jpg');
+    const extraEnvironment = await call('/api/assets?kind=environment', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: extra,
+    });
+    assert.equal(extraEnvironment.status, 201);
+    const removed = (await extraEnvironment.json()).id;
+    assert.equal((await saveDraft('assets', { excludedAssets: [removed] }, stranger)).status, 400);
+    const excludedAssets = [removed, photos[1].typed];
+    assert.equal((await saveDraft('assets', { excludedAssets })).status, 204);
+    assert.deepEqual((await loadCatalog(token)).draft.excludedAssets, excludedAssets);
     const checkout = { ...selection, ...settings, language: 'en', lines: english.lines, confirmed: true, videoModel: 'standard' };
     const topic = '#流光智能探店';
+    assert.equal((await post('/api/studio/checkout', { ...checkout, excludedAssets: [photos[0].typed, removed] }, token)).status, 400);
+    assert.equal((await post('/api/studio/checkout', { ...checkout, excludedAssets: ['host-chen'] }, token)).status, 400);
     assert.equal((await post('/api/studio/checkout', { ...checkout, topic, videoModel: 'unavailable' }, token)).status, 400);
     const regular = await post('/api/studio/checkout', checkout, token);
     assert.equal(regular.status, 201);
     const regularOrder = await regular.json();
     assert.equal(regularOrder.amount, 1000);
     assert.equal(regularOrder.topic, null);
+    const expiryDb = new DatabaseSync(join(dir, '.runtime', 'studio.sqlite'));
+    try {
+      expiryDb.prepare('UPDATE checkout_orders SET expires=? WHERE id=?').run(Date.now() - 1000, regularOrder.id);
+    } finally { expiryDb.close(); }
     const incorrect = await post('/api/studio/checkout', { ...checkout, topic: '流光智能探店', price: 'promotion', amount: 100 }, token);
     assert.equal(incorrect.status, 201);
     assert.equal((await incorrect.json()).amount, 1000);
-    const promo = await post('/api/studio/checkout', { ...checkout, topic, amount: 1 }, token);
+    const expired = await call('/api/studio/checkout/' + regularOrder.id, { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(expired.status, 410);
+    const promo = await post('/api/studio/checkout', { ...checkout, topic, amount: 1, excludedAssets }, token);
     assert.equal(promo.status, 201);
     const order = await promo.json();
     assert.equal(order.amount, 100);
@@ -235,6 +281,17 @@ test('preview uploads three real images and delivers a signed vertical video wit
     const submission = await post('/api/studio/checkout/' + order.id, {}, token);
     assert.equal(submission.status, 202);
     const newJob = await submission.json();
+    const database = new DatabaseSync(join(dir, '.runtime', 'studio.sqlite'), { readOnly: true });
+    try {
+      const snapshot = JSON.parse(database.prepare('SELECT input FROM jobs WHERE id=?').get(newJob.id).input);
+      assert.deepEqual(snapshot.environment, [photos[0].typed]);
+      assert.deepEqual(snapshot.productPhotos, [photos[2].typed]);
+      const savedCatalog = await loadCatalog(token);
+      assert.ok(savedCatalog.environment.some(asset => asset.id === removed));
+      assert.ok(savedCatalog.products.find(item => item.id === cake.id).photos.some(asset => asset.id === photos[1].typed));
+    } finally {
+      database.close();
+    }
     assert.equal((await (await post('/api/studio/checkout/' + order.id, {}, token)).json()).id, newJob.id);
     const loadedOrder = await call('/api/studio/checkout/' + order.id, { headers: { Authorization: 'Bearer ' + token } });
     assert.equal((await loadedOrder.json()).jobId, newJob.id);
@@ -257,6 +314,11 @@ test('preview uploads three real images and delivers a signed vertical video wit
     assert.equal(thumbnail.status, 200);
     assert.match(thumbnail.headers.get('content-type'), /image\/jpeg/);
     assert.equal((await call(new URL(work.posterUrl).pathname)).status, 404);
+    const authorization = { Authorization: 'Bearer ' + token };
+    assert.equal((await call('/api/jobs/' + newJob.id, { method: 'DELETE', headers: authorization })).status, 204);
+    assert.equal((await fetch(work.posterUrl)).status, 404);
+    assert.equal((await call('/api/studio/checkout/' + order.id, { headers: authorization })).status, 410);
+    assert.equal((await post('/api/studio/checkout/' + order.id, {}, token)).status, 410);
   } finally {
     child.kill();
     await exited;

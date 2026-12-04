@@ -46,7 +46,7 @@ async function withSession(action) {
     if (tt.getStorageSync(storage) === token) tt.removeStorageSync(storage);
     res = await action(await session());
   }
-  if (res.status >= 400) throw new Error(res.body?.message || '请求失败，请重试。');
+  if (res.status >= 400) throw Object.assign(new Error(res.body?.message || '请求失败，请重试。'), {status:res.status});
   return res.body;
 }
 

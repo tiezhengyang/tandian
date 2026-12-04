@@ -1,0 +1,73 @@
+.records-panel .filters { row-gap: 12px; }
+.records-panel .search-field input { width: 100%; min-width: 0; }
+.records-panel .filters .form-error { flex-basis: 100%; }
+.records-panel .table-scroll th { white-space: nowrap; }
+.records-panel tbody td { vertical-align: middle; }
+.records-panel .record-link { font-weight: 600; }
+.compact-id { white-space: nowrap; font-size: .87em; }
+.record-number, .record-phone, .evidence-amount { font-variant-numeric: tabular-nums; }
+.record-number, .records-panel[data-records="orders"] :is(th,td):nth-child(3),
+.records-panel[data-records="reconciliation"] :is(th,td):is(:nth-child(2),:nth-child(3)),
+.records-panel[data-records="merchants"] :is(th,td):is(:nth-child(3),:nth-child(4)) {
+  text-align: right;
+  white-space: nowrap;
+}
+.records-panel .empty { padding-block: clamp(32px,5vw,65px); }
+.records-panel .empty .text-link { margin-top: 8px; }
+.records-panel .footer-row { font-variant-numeric: tabular-nums; }
+.account-profile .facts { grid-template-columns: minmax(165px,1.25fr) repeat(3,minmax(100px,1fr)); }
+.account-profile .section-head h2, .record-detail .section-head h2 { overflow-wrap: anywhere; }
+.account-balances, .finance-comparison {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  margin: 0 23px 18px;
+  padding: 14px 0;
+  border-block: 1px solid var(--border);
+}
+.account-balances > div + div, .finance-comparison > div + div { border-left: 1px solid var(--border); padding-left: 20px; }
+.account-balances dt, .finance-comparison dt { color: var(--muted); font-size: .83rem; }
+.account-balances dd, .finance-comparison .evidence-amount { margin: 3px 0; font-size: clamp(1.2rem,2vw,1.65rem); font-weight: 650; line-height: 1.32; }
+.account-balances small, .evidence-owner, .history-author { color: var(--muted); font-size: .8rem; font-weight: 400; }
+.account-confirm { padding: 15px 17px; border-left: 3px solid var(--red); background: var(--wash); }
+.account-confirm h3 { font-size: 1rem; }
+.account-confirm .reason { margin: 5px 0 13px; }
+.ledger-error { margin: 10px 20px 14px; }
+.finance-evidence { margin: 0 23px 20px; }
+.finance-comparison { margin: 0; }
+.finance-comparison > div { min-width: 0; padding-right: 18px; }
+.evidence-owner { overflow-wrap: anywhere; }
+.evidence-difference { padding: 9px 0 2px; color: var(--red-deep); font-size: .86rem; font-weight: 600; }
+.record-history .history-item { padding-block: 12px; }
+.record-history .history-item:first-child { padding-top: 0; }
+.record-history .history-item p { margin: 6px 0; }
+.record-history .history-item time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (min-width: 760px) {
+  .account-adjust { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .account-adjust > :is(.hint,.form-error,.account-confirm,button), .account-adjust > label:has(textarea) { grid-column: 1/-1; }
+  .account-adjust > label:has(input[name="reference"]) { grid-column: 1/-1; }
+  .account-adjust :is(input,select) { width: 100%; }
+}
+@media (max-width: 760px) {
+  .account-profile .facts { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 600px) {
+  :is(.user-records,[data-records="reconciliation"]) table { min-width: 0; width: 100%; display: block; }
+  :is(.user-records,[data-records="reconciliation"]) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.user-records,[data-records="reconciliation"]) tbody { display: block; }
+  :is(.user-records,[data-records="reconciliation"]) tbody tr {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 16px;
+    padding: 15px; border-top: 1px solid var(--border);
+  }
+  :is(.user-records,[data-records="reconciliation"]) tr td {
+    display: block; min-width: 0; padding: 0; border: 0; text-align: left !important; overflow-wrap: anywhere;
+  }
+  :is(.user-records,[data-records="reconciliation"]) td:first-child { grid-column: 1/-1; }
+  :is(.user-records,[data-records="reconciliation"]) td:not(:first-child)::before {
+    content: attr(data-label); display: block; color: var(--muted); font-size: .76rem; margin-bottom: 2px;
+  }
+  .user-records td:last-child { grid-column: 1/-1; }
+  .finance-evidence, .account-balances { margin-inline: 15px; }
+  .account-balances > div + div, .finance-comparison > div + div { padding-left: 12px; }
+  .finance-comparison > div { padding-right: 6px; }
+  .record-history .action-line { align-items: start; flex-wrap: wrap; gap: 4px 12px; }
+}

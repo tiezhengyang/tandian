@@ -1,4 +1,6 @@
 const { writeFile } = require('node:fs/promises');
+const { setTimeout: delay } = require('node:timers/promises');
+const { apimartMediaOrigins } = require('./apimart');
 
 function httpsUrl(value, label) {
   const url = URL.parse(value || '');
@@ -158,4 +160,70 @@ function createRelay(env, transport = fetch) {
   };
 }
 
-module.exports = { createRelay };
+function createApimartCreative(env, transport = fetch, pause = delay) {
+  if (env.APIMART_CREATIVE_ENABLED !== '1') return null;
+  if (!env.APIMART_API_KEY) throw new Error('启用 APIMart 文案及生图需要 APIMART_API_KEY。');
+  const origins = apimartMediaOrigins(env);
+  async function api(path, payload) {
+    const response = await transport('https://api.apimart.ai/v1' + path, {
+      method: payload ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(45000),
+      headers: { Authorization: 'Bearer ' + env.APIMART_API_KEY, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Object.assign(new Error('APIMart 返回 HTTP ' + response.status + '。'), { status: response.status });
+    }
+    const result = JSON.parse((await readBytes(response, 1024 * 1024)).toString('utf8'));
+    if (result.code != null && result.code !== 200) throw Object.assign(new Error('APIMart 未接受请求。'), { status: result.code });
+    return result;
+  }
+  async function chat(messages) {
+    const result = await api('/chat/completions', {
+      model: 'deepseek-v4.1-flash', messages, stream: false, thinking: { type: 'disabled' },
+      response_format: { type: 'json_object' }, max_tokens: 1024,
+    });
+    const content = result.choices?.[0]?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) throw new Error('DeepSeek 未返回文案。');
+    return content.trim();
+  }
+  async function submitImage(kind, prompt, reference) {
+    const reply = await api('/images/generations', {
+      model: 'gpt-image-2.6-flare', prompt, n: 1, size: kind === 'avatar' ? '3:4' : '1:1',
+      resolution: '1k', quality: 'medium', output_format: 'jpeg',
+      ...(reference ? { image_urls: ['data:image/jpeg;base64,' + reference] } : {}),
+    });
+    const id = reply.data?.[0]?.task_id;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw new Error('APIMart 生图任务编号无效。');
+    return id;
+  }
+  async function downloadImage(task) {
+    const url = httpsUrl(task.result?.images?.[0]?.url?.[0], 'APIMart 成图地址');
+    if (!origins.has(url.origin)) throw new Error('APIMart 成图域名尚未配置。');
+    const response = await transport(url.href, { redirect: 'error', signal: AbortSignal.timeout(60000) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Object.assign(new Error('APIMart 成图下载失败。'), { status: response.status });
+    }
+    return readBytes(response, 12 * 1024 * 1024);
+  }
+  async function waitImage(id) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw new Error('APIMart 生图任务编号无效。');
+    const deadline = Date.now() + 12 * 60 * 1000;
+    for (let attempt = 0; attempt < 145 && Date.now() < deadline; attempt++) {
+      try {
+        const task = (await api('/tasks/' + encodeURIComponent(id))).data;
+        if (task?.status === 'completed') return await downloadImage(task);
+        if (['failed', 'cancelled', 'canceled'].includes(task?.status)) throw new Error('APIMart 生图失败。');
+        if (!['submitted', 'pending', 'processing', 'queued', 'running'].includes(task?.status)) throw new Error('APIMart 生图任务状态异常。');
+      } catch (error) {
+        if (!(error instanceof TypeError || error.name === 'TimeoutError' || error.status === 429 || error.status >= 500)) throw error;
+      }
+      await pause(5000);
+    }
+    throw Object.assign(new Error('生图任务正在处理中。'), { code: 'APIMART_IMAGE_PENDING' });
+  }
+  return { chat, submitImage, waitImage };
+}
+
+module.exports = { createRelay, createApimartCreative };

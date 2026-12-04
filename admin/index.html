@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#fcfbf8">
+  <title>运营后台 · 流光智能探店</title>
+  <link rel="icon" href="/admin/logo.png">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <link rel="stylesheet" href="/admin/overview.css">
+  <link rel="stylesheet" href="/admin/records.css">
+  <link rel="stylesheet" href="/admin/settings.css">
+  <script type="module" src="/admin/admin.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳至主要内容</a>
+  <main id="login" class="login-screen" hidden>
+    <figure class="login-photo">
+      <img src="/template-media/coffee-counter-v1.jpg" alt="">
+      <figcaption><span class="frame-line"></span> 咖啡吧台三镜复刻 · 模板样片</figcaption>
+    </figure>
+    <section class="login-panel" aria-labelledby="login-title">
+      <div class="login-brand"><img src="/admin/logo.png" width="48" height="48" alt=""><span>流光智能探店</span></div>
+      <div class="login-content">
+        <h1 id="login-title">登录运营后台</h1>
+        <p>使用后台账号和管理口令登录。</p>
+        <form id="login-form">
+          <label for="username">登录账号</label>
+          <input id="username" name="username" autocomplete="username" maxlength="40" placeholder="使用初始管理口令时留空">
+          <label for="password">管理口令</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+          <button class="primary" type="submit">登录</button>
+        </form>
+      </div>
+    </section>
+  </main>
+  <div id="console" class="shell" hidden>
+    <header class="mobile-bar">
+      <span class="mobile-brand"><img src="/admin/logo.png" width="29" height="29" alt="">流光智能探店</span>
+      <button id="nav-toggle" type="button" aria-label="导航菜单" aria-controls="sidebar" aria-expanded="false">导航菜单</button>
+    </header>
+    <button id="nav-shade" tabindex="-1" aria-label="关闭导航" hidden></button>
+    <aside id="sidebar">
+      <div class="sidebar-head"><a class="brand" href="#overview"><img src="/admin/logo.png" width="40" height="40" alt=""><span><strong>流光智能探店</strong><small>运营管理后台</small></span></a><button id="close-menu" type="button" aria-label="关闭导航"></button></div>
+      <nav id="navigation" aria-label="后台导航"></nav>
+      <div class="sidebar-account"><div><strong id="operator-name"></strong><small id="operator-role"></small></div><button id="logout" class="signout" type="button" title="退出登录" aria-label="退出登录"></button></div>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <div class="page-heading">
+        <div><h1 id="page-title">运营总览</h1><p id="page-description"></p></div>
+        <div class="page-tools"><time id="last-read" title="最近读取数据的北京时间" hidden></time><button class="secondary refresh" type="button" id="refresh">刷新数据</button></div>
+      </div>
+      <div id="content"></div>
+    </main>
+  </div>
+  <p id="startup" class="startup" role="status">正在连接运营后台…</p>
+  <p id="notice" role="status" class="notice" hidden></p>
+  <noscript>使用运营后台需要在浏览器中启用 JavaScript。</noscript>
+</body>
+</html>

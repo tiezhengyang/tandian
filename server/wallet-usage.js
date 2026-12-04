@@ -1,5 +1,6 @@
-const RATES = Object.freeze({ image: 100, video: 990 });
+const PAID_VIDEO_SECONDS = 15;
 const VIDEO_FEN = Object.freeze({ 15: 990, 30: 1990, 60: 3990 });
+const RATES = Object.freeze({ image: 100, video: VIDEO_FEN[PAID_VIDEO_SECONDS] });
 function videoSegments(duration) {
   if (duration === 15) return [15];
   if (duration === 30) return [15, 15];
@@ -29,7 +30,7 @@ function createUsage(db) {
   const find = db.prepare('SELECT target_id,fingerprint FROM wallet_usage WHERE owner=? AND kind=? AND request=?');
   const balance = owner => ({ ...read.get(owner, owner) });
   // Called inside the same BEGIN IMMEDIATE transaction that inserts the corresponding job.
-  function reserve({ owner, kind, request, id, fingerprint, duration = 15 }) {
+  function reserve({ owner, kind, request, id, fingerprint, duration = PAID_VIDEO_SECONDS }) {
     const amount = kind === 'video' ? VIDEO_FEN[duration] : kind === 'image' ? RATES.image : null;
     if (!amount) throw new Error('Invalid usage rate');
     if (balance(owner).balanceFen < amount) return false;
@@ -39,4 +40,4 @@ function createUsage(db) {
   return { balance, reserve, find: (owner, kind, request) => find.get(owner, kind, request) };
 }
 
-module.exports = { createUsage, RATES, VIDEO_FEN, videoSegments };
+module.exports = { createUsage, RATES, VIDEO_FEN, PAID_VIDEO_SECONDS, videoSegments };

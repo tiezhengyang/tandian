@@ -32,7 +32,9 @@ globalThis.fetch = async (url, options) => {
   }
   if (address === api + '/videos/generations') {
     const body = JSON.parse(options.body);
-    assert.equal(body.model, 'kling-v4-flash');
+    assert.equal(body.model, 'magi-2');
+    assert.equal(body.resolution, '1080p');
+    assert.equal(body.generate_audio, true);
     assert.equal(body.aspect_ratio, process.env.STELLAR_ASPECT);
     if (process.env.STELLAR_STORYBOARD) assert.ok(body.prompt.includes(process.env.STELLAR_STORYBOARD));
     assert.deepEqual(body.image_with_roles.map(r => r.url), [1,2,3].map(i => cdn + 'image/ref-' + i + '.jpg'));
@@ -55,7 +57,7 @@ for (const ratio of ['9:16', '16:9']) test(`Android cloud job delivers one prote
   });
   const clip = join(dir, 'mock-video.mp4');
   await exec(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=teal:s=360x640:r=24',
-    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=24000', '-t', '3', '-c:v', 'libx264',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=24000', '-t', '4', '-c:v', 'libx264',
     '-pix_fmt', 'yuv420p', '-threads', '1', '-c:a', 'aac', clip]);
   const script = join(dir, 'mock.cjs');
   const calls = join(dir, 'calls.txt');
@@ -71,7 +73,7 @@ for (const ratio of ['9:16', '16:9']) test(`Android cloud job delivers one prote
   child = spawn(process.execPath, ['--require', script, 'server/index.js'], {
     env: { ...process.env, APP_MODE: 'android', DATA_DIR: join(dir, 'runtime'), PORT: String(port), BIND: '127.0.0.1',
       PUBLIC_BASE_URL: 'https://stellar-test.invalid', SESSION_SECRET: 'mock-secret-for-android-unit-test-only',
-      ANDROID_ACCESS_CODE: access, APIMART_API_KEY: 'mock-key-no-network', APIMART_VIDEO_ENABLED: '1', APIMART_VIDEO_SECONDS: '3',
+      ANDROID_ACCESS_CODE: access, APIMART_API_KEY: 'mock-key-no-network', APIMART_VIDEO_ENABLED: '1', APIMART_VIDEO_SECONDS: '4',
       APIMART_MEDIA_ORIGINS: '', STELLAR_MOCK_VIDEO: clip, STELLAR_MOCK_CALLS: calls, STELLAR_ASPECT: ratio, STELLAR_STORYBOARD: storyboard },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -157,7 +159,7 @@ for (const ratio of ['9:16', '16:9']) test(`Android cloud job delivers one prote
   const probe = JSON.parse((await exec(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', path])).stdout);
   assert.ok(probe.streams.some(s => s.codec_type === 'audio'));
   const picture = probe.streams.find(s => s.codec_type === 'video');
-  assert.deepEqual([picture.width, picture.height], storyboard ? [1280, 720] : [720, 1280]);
+  assert.deepEqual([picture.width, picture.height], storyboard ? [1920, 1080] : [1080, 1920]);
   assert.equal(JSON.parse(probe.format.tags.AIGC).AIGC.ProduceID, job.id);
   const requests = (await readFile(calls, 'utf8')).trim().split('\n');
   assert.equal(requests.filter(x => x.includes('/uploads/images?')).length, 3);
@@ -188,7 +190,7 @@ test('APIMart rejects multi-image generation requests at the server entry', { ti
   child = spawn(process.execPath, ['--require', script, 'server/index.js'], {
     env: { ...process.env, APP_MODE: 'android', DATA_DIR: join(dir, 'runtime'), PORT: String(port), BIND: '127.0.0.1',
       PUBLIC_BASE_URL: 'https://stellar-test.invalid', SESSION_SECRET: 'mock-secret-for-android-unit-test-only',
-      ANDROID_ACCESS_CODE: access, APIMART_API_KEY: 'mock-key-no-network', APIMART_VIDEO_ENABLED: '1', APIMART_VIDEO_SECONDS: '3',
+      ANDROID_ACCESS_CODE: access, APIMART_API_KEY: 'mock-key-no-network', APIMART_VIDEO_ENABLED: '1', APIMART_VIDEO_SECONDS: '4',
       APIMART_MEDIA_ORIGINS: '', STELLAR_MOCK_CALLS: calls, STELLAR_ASPECT: '9:16' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -214,10 +216,10 @@ test('APIMart rejects multi-image generation requests at the server entry', { ti
       '-frames:v', '1', '-threads', '1', '-q:v', '3', path]).then(() => readFile(path));
   };
   const [envA, envB, prodA] = await Promise.all([photo('red', 'env-a.jpg'), photo('green', 'env-b.jpg'), photo('blue', 'prod-a.jpg')]);
-  const submit = (key, { environmentCount, productCount, photos }) => {
+  const submit = (key, { environmentCount, productCount, photos, presenter = { preset: 'host-lin' } }) => {
     const form = new FormData();
     form.set('manifest', JSON.stringify({ shop: '合成测试店', dish: '示例产品', environmentCount, productCount,
-      preset: 'host-lin', language: 'zh', cloudMediaConsent: true, lines: ['看看这里', '看看环境', '看看这道菜'] }));
+      ...presenter, language: 'zh', cloudMediaConsent: true, lines: ['看看这里', '看看环境', '看看这道菜'] }));
     for (const bytes of photos) form.append('image', new Blob([bytes], { type: 'image/jpeg' }), 'material.jpg');
     return fetchLocal('/api/android/reels', { method: 'POST', headers: { ...authorized, 'Idempotency-Key': key }, body: form });
   };
@@ -227,6 +229,28 @@ test('APIMart rejects multi-image generation requests at the server entry', { ti
   const twoProduct = await submit('test-apimart-limit-prod-01', { environmentCount: 1, productCount: 2, photos: [envA, prodA, prodA] });
   assert.equal(twoProduct.status, 400);
   assert.equal((await twoProduct.json()).message, 'APIMart 出片每次只使用一张门店图和一张产品图，请移除多余素材后重试。');
+  const portraitForm = new FormData();
+  portraitForm.set('image', new Blob([prodA], { type: 'image/jpeg' }), 'portrait.jpg');
+  const upload = await fetchLocal('/api/assets?kind=avatar&authorized=1', { method: 'POST', headers: authorized, body: portraitForm });
+  assert.equal(upload.status, 201);
+  const uploadId = (await upload.json()).id;
+  const wrongOwner = 'aa123456-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const wrongKind = 'bb123456-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const setup = new DatabaseSync(join(dir, 'runtime', 'studio.sqlite'));
+  try {
+    const { owner } = setup.prepare('SELECT owner FROM assets WHERE id=?').get(uploadId);
+    const seed = setup.prepare('INSERT INTO assets(id, owner, created, kind, generated) VALUES(?, ?, ?, ?, 1)');
+    seed.run(wrongOwner, 'another-installation', Date.now(), 'avatar');
+    seed.run(wrongKind, owner, Date.now(), 'product');
+  } finally { setup.close(); }
+  for (const presenter of [
+    { generatedAvatarId: uploadId }, { generatedAvatarId: wrongOwner }, { generatedAvatarId: wrongKind },
+    { generatedAvatarId: '../invalid' }, { generatedAvatarId: uploadId, preset: 'host-lin' },
+    { generatedAvatarId: uploadId, avatarMode: 'none' },
+  ]) {
+    const rejected = await submit('test-avatar-rejected', { environmentCount: 1, productCount: 1, photos: [envA, prodA], presenter });
+    assert.equal(rejected.status, 400, JSON.stringify(presenter));
+  }
   assert.equal(await readFile(calls, 'utf8'), '', 'rejected requests must not reach the vendor');
   const accepted = await submit('test-apimart-limit-ok-01', { environmentCount: 1, productCount: 1, photos: [envA, prodA] });
   assert.equal(accepted.status, 202, await accepted.clone().text());

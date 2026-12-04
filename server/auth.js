@@ -1,5 +1,6 @@
 const { createHmac, timingSafeEqual, randomUUID } = require('node:crypto');
 const config = require('./config');
+const installationId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function sign(scope, value, seconds) {
   const body = Buffer.from(JSON.stringify({ scope, value, until: Date.now() + seconds * 1000 })).toString('base64url');
@@ -23,6 +24,9 @@ function verify(token, scope) {
 }
 
 async function login(code) {
+  if (config.mode === 'preview' && typeof code === 'string' && installationId.test(code)) {
+    return createHmac('sha256', config.secret).update('preview-installation:' + code).digest('hex');
+  }
   if (!config.live) return randomUUID();
   if (typeof code !== 'string' || !code || code.length > 512) return null;
   const response = await fetch('https://developer.toutiao.com/api/apps/v2/jscode2session', {
@@ -42,7 +46,7 @@ function ownerForOpenId(openId) {
 
 function androidLogin(code, installation) {
   if (typeof code !== 'string' || code.length > 512 || typeof installation !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(installation)) return null;
+      !installationId.test(installation)) return null;
   const supplied = Buffer.from(code);
   const expected = Buffer.from(process.env.ANDROID_ACCESS_CODE);
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return null;

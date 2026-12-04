@@ -3,6 +3,7 @@ const { AlipaySdk } = require('alipay-sdk');
 const { createPrivateKey, createPublicKey, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { createUsage, RATES } = require('./wallet-usage');
+const { paymentPaused } = require('./admin-controls');
 
 const NOTIFY_PATH = '/api/android/alipay/notify';
 const TERMS = 'stellar-recharge-v1';
@@ -32,7 +33,7 @@ function configuredKey(env, name, convert) {
   } catch { throw new Error(`${name} or ${name}_FILE must provide an RSA key of at least 2048 bits`); }
 }
 
-function createPayment({ db, env = process.env, publicBase, query }) {
+function createPayment({ db, env = process.env, publicBase, query, allowNewOrders = () => true }) {
   if (env.ALIPAY_ENABLED !== '1') return null;
   const appId = env.ALIPAY_APP_ID;
   const sellerId = env.ALIPAY_SELLER_ID;
@@ -71,21 +72,30 @@ function createPayment({ db, env = process.env, publicBase, query }) {
     );
     CREATE INDEX IF NOT EXISTS alipay_credits_owner ON alipay_credits(owner);
   `);
-  const byId = db.prepare('SELECT * FROM alipay_orders WHERE id=?');
-  const pending = db.prepare("SELECT * FROM alipay_orders WHERE owner=? AND status='PENDING'");
+  // Read the order and its existing credit in the same SQLite snapshot. Keep
+  // mismatched credits visible here so a callback cannot acknowledge them.
+  const orderWithCredit = `SELECT o.*,c.trade_no AS creditTradeNo,c.amount_fen AS creditFen,c.owner AS creditOwner
+    FROM alipay_orders o LEFT JOIN alipay_credits c ON c.order_id=o.id`;
+  const byId = db.prepare(orderWithCredit+' WHERE o.id=?');
+  const pending = db.prepare(orderWithCredit+" WHERE o.owner=? AND o.status='PENDING'");
   const request = db.prepare('SELECT order_id FROM alipay_requests WHERE owner=? AND request_key=?');
   const newRequest = db.prepare('INSERT INTO alipay_requests VALUES (?, ?, ?)');
   const insertOrder = db.prepare("INSERT INTO alipay_orders (id,owner,amount_fen,app_id,seller_id,terms,order_str,created,expires,status) VALUES (?,?,?,?,?,?,?,?,?,'PENDING')");
-  const oldCredit = db.prepare('SELECT trade_no FROM alipay_credits WHERE order_id=?');
   const credit = db.prepare('INSERT INTO alipay_credits VALUES (?,?,?,?,?)');
   const creditOrder = db.prepare("UPDATE alipay_orders SET status='CREDITED' WHERE id=?");
-  const closeOrder = db.prepare("UPDATE alipay_orders SET status='CLOSED' WHERE id=? AND status='PENDING'");
+  const closeOrder = db.prepare(`UPDATE alipay_orders SET status='CLOSED' WHERE id=? AND status='PENDING'
+    AND NOT EXISTS (SELECT 1 FROM alipay_credits c WHERE c.order_id=alipay_orders.id)`);
   const startQuery = db.prepare("UPDATE alipay_orders SET last_query=? WHERE id=? AND status='PENDING' AND last_query<=?");
   const retryQuery = db.prepare("UPDATE alipay_orders SET last_query=0 WHERE id=? AND last_query=?");
   const usage = createUsage(db);
   const permitted = owner => owners.has(owner);
   const billing = owner => env.ANDROID_WALLET_BILLING === '1' && permitted(owner);
   const wallet = owner => ({ ...usage.balance(owner), pendingOrderId: pending.get(owner)?.id || null });
+  function consistentLedger(row) {
+    return row.creditTradeNo == null ? row.status !== 'CREDITED' :
+      row.status === 'CREDITED' && row.creditOwner === row.owner && row.creditFen === row.amount_fen;
+  }
+  const needsReconciliation = row => ({ reconciliationRequired:true, orderId:row.id });
   function transaction(fn) {
     db.exec('BEGIN IMMEDIATE');
     try { const value = fn(); db.exec('COMMIT'); return value; }
@@ -95,9 +105,11 @@ function createPayment({ db, env = process.env, publicBase, query }) {
     return transaction(() => {
       const prior = request.get(owner, requestKey);
       let row = prior ? byId.get(prior.order_id) : pending.get(owner);
+      if (row && !consistentLedger(row)) return needsReconciliation(row);
       if (row?.status !== undefined && row.status !== 'PENDING') return { status: row.status, orderId: row.id };
       if (row && (row.app_id !== appId || row.seller_id !== sellerId || row.terms !== terms || row.amount_fen !== quotedFen)) return null;
       if (!row) {
+        if (!allowNewOrders()) return { paused: true };
         const id = randomUUID().replaceAll('-', '');
         const now = Date.now();
         const expires = now + OPEN_MS;
@@ -120,8 +132,9 @@ function createPayment({ db, env = process.env, publicBase, query }) {
           (fields.app_id !== undefined && fields.app_id !== row.app_id) ||
           (fields.seller_id !== undefined && fields.seller_id !== row.seller_id) ||
           typeof fields.trade_no !== 'string' || !/^\d{10,64}$/.test(fields.trade_no)) return false;
-      const previous = oldCredit.get(row.id);
-      if (previous) return previous.trade_no === fields.trade_no;
+      if (!consistentLedger(row)) return false;
+      if (row.creditTradeNo != null) return row.creditTradeNo === fields.trade_no &&
+        (success.has(fields.trade_status) || fields.trade_status === 'WAIT_BUYER_PAY' || fields.trade_status === 'TRADE_CLOSED');
       if (fields.trade_status === 'TRADE_CLOSED') {
         closeOrder.run(row.id);
         return true;
@@ -144,6 +157,7 @@ function createPayment({ db, env = process.env, publicBase, query }) {
   async function status(owner, orderId) {
     let row = byId.get(orderId);
     if (!row || row.owner !== owner) return null;
+    if (!consistentLedger(row)) return needsReconciliation(row);
     const now = Date.now();
     if (row.status === 'PENDING' && startQuery.run(now, orderId, now - 3000).changes) {
       try {
@@ -155,9 +169,12 @@ function createPayment({ db, env = process.env, publicBase, query }) {
       } catch (error) {
         retryQuery.run(orderId, now);
         // If a notification won the race, return the committed result even if the query failed.
-        if (byId.get(orderId).status === 'PENDING') throw error;
+        const current = byId.get(orderId);
+        if (!consistentLedger(current)) return needsReconciliation(current);
+        if (current.status === 'PENDING') throw error;
       }
       row = byId.get(orderId);
+      if (!consistentLedger(row)) return needsReconciliation(row);
     }
     const result = { orderId, status: row.status, balanceFen: usage.balance(owner).balanceFen };
     if (row.status === 'PENDING') result.canResume = row.expires > Date.now() && row.amount_fen === amountFen && row.terms === TERMS && row.app_id === appId && row.seller_id === sellerId;
@@ -183,6 +200,8 @@ function mountPaymentNotifications(app, payment) {
 function mountPaymentAccount(app, payment) {
   if (!payment) return;
   const unavailable = res => res.status(404).json({ message: '未开通支付宝充值，或订单不存在。' });
+  const reconciliation = (res, result) => res.status(409).json({ code:'PAYMENT_RECONCILIATION_REQUIRED',
+    orderId:result.orderId, message:'该订单的入账记录需要核对，请保留订单编号并联系运营人员。' });
   app.get(PREFIX + '/wallet', (req, res) => payment.permitted(req.owner) ? res.json(payment.wallet(req.owner)) : unavailable(res));
   app.post(PREFIX + '/orders', (req, res) => {
     if (!payment.permitted(req.owner)) return unavailable(res);
@@ -191,6 +210,8 @@ function mountPaymentAccount(app, payment) {
     const { amountFen, termsVersion } = req.body || {};
     if (amountFen !== payment.amountFen || termsVersion !== TERMS) return res.status(409).json({ message: '请重新确认充值金额与服务条款。' });
     const result = payment.create(req.owner, key.toLowerCase(), termsVersion, amountFen);
+    if (result?.reconciliationRequired) return reconciliation(res,result);
+    if (result?.paused) return res.status(503).json({ message: paymentPaused });
     if (!result) return res.status(409).json({ message: '已有未确认的订单，请先查看订单状态。' });
     res.json(result);
   });
@@ -198,6 +219,7 @@ function mountPaymentAccount(app, payment) {
     if (!payment.permitted(req.owner) || !ID.test(req.params.id)) return unavailable(res);
     try {
       const result = await payment.status(req.owner, req.params.id);
+      if (result?.reconciliationRequired) return reconciliation(res,result);
       return result ? res.json(result) : unavailable(res);
     } catch { return res.status(502).json({ message: '暂时无法核实支付结果，请稍后查询。' }); }
   });

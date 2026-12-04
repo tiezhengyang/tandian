@@ -1,0 +1,11 @@
+咖啡吧台模板 · 样片与封面署名
+
+画面源自 Rosatrieu at English Wikipedia 创作的《Espresso video》。
+原片 https://commons.wikimedia.org/wiki/File:Espresso_video.ogv
+本模板取原片三个片段，剪为 8 秒，裁成竖屏，逆时针旋转俯拍镜头，并以单独录制的咖啡机环境音替换原声。封面截自改编后的第三镜。改编样片（MP4、WebM）及封面（JPG）按 CC BY-SA 3.0 Unported 发布。
+许可 https://creativecommons.org/licenses/by-sa/3.0/
+
+环境音源自 KaleidacousticsAudio 录制的《Coffee Machine_Espresso.wav》。
+录音 https://freesound.org/people/KaleidacousticsAudio/sounds/627650/
+许可 CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+独立底音（M4A）取原录音第 3 至 11 秒，经过高通、音量调整和淡入淡出。样片中使用同一段底音。

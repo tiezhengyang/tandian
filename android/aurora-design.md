@@ -1,5 +1,7 @@
 # 极光玻璃（Aurora Glass）Android 设计验收文档
 
+本文记录极光玻璃版本的设计验收。当前 Android 手机端布局见项目根目录的 [DESIGN.md](../DESIGN.md)。
+
 - 项目：流光智能探店 Android 版（WebView 壳 + 原生 insets 适配）
 - 范围：`android/` 打包产物（`build.py` → `prepare_assets`）的 UI 可读性与布局验收标准
 - 状态：**v1.0.3 已实现；Android 15 Pixel 7 验收通过**。打包回归已通过（完整 `node --test` 4 项，单项测试再次复跑通过）。下文原型色值和未勾选项目是设计参考或扩展测试计划，不是对已发包的逐像素描述。

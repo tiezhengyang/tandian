@@ -107,6 +107,44 @@ test('active query uses the same ledger and does not credit mismatched responses
   assert.equal(calls, 2);
 });
 
+test('a signed retry, order replay and polling never affirm or repair an inconsistent credit', async t => {
+  let gatewayQueries=0;
+  const {req,order,db}=await fixture(t,{},async()=>{gatewayQueries++;throw new Error('unexpected query');});
+  const {orderId}=await(await order()).json();
+  const notify=()=>req(NOTIFY_PATH,{method:'POST',body:signed(orderId)}).then(r=>r.text());
+  const poll=()=>req('/api/android/alipay/orders/'+orderId,{headers:{'test-owner':owner}});
+  const trade='20261126000000000001';
+  for (const [status,creditOwner,fen] of [['CREDITED',other,199],['CREDITED',owner,229],
+    ['PENDING',owner,199],['CLOSED',owner,199],['CREDITED',null,0]]) {
+    db.prepare('DELETE FROM alipay_credits WHERE order_id=?').run(orderId);
+    db.prepare('UPDATE alipay_orders SET status=? WHERE id=?').run(status,orderId);
+    if (creditOwner) db.prepare('INSERT INTO alipay_credits VALUES (?,?,?,?,?)').run(orderId,trade,creditOwner,fen,Date.now());
+    const before=db.prepare('SELECT total_changes() AS n').get().n;
+    assert.equal(await notify(),'failure');
+    for (const response of [await poll(),await order()]) {
+      assert.equal(response.status,409);
+      assert.equal((await response.json()).code,'PAYMENT_RECONCILIATION_REQUIRED');
+    }
+    assert.equal(db.prepare('SELECT total_changes() AS n').get().n,before);
+  }
+  assert.equal(gatewayQueries,0);
+});
+
+test('polling rechecks the ledger when another writer changes it during the gateway request',async t=>{
+  let database;
+  const {req,order,db}=await fixture(t,{},async id=>{
+    database.prepare('INSERT INTO alipay_credits VALUES (?,?,?,?,?)').run(id,'20261126000000000023',other,199,Date.now());
+    return {code:'10000',out_trade_no:id,trade_status:'TRADE_SUCCESS',trade_no:'20261126000000000023',total_amount:'1.99'};
+  });
+  database=db;
+  const {orderId}=await(await order()).json();
+  const response=await req('/api/android/alipay/orders/'+orderId,{headers:{'test-owner':owner}});
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).code,'PAYMENT_RECONCILIATION_REQUIRED');
+  assert.deepEqual({...db.prepare('SELECT owner,amount_fen FROM alipay_credits WHERE order_id=?').get(orderId)},{owner:other,amount_fen:199});
+  assert.equal(db.prepare('SELECT status FROM alipay_orders WHERE id=?').get(orderId).status,'PENDING');
+});
+
 test('SDK rejects an invalid gateway response signature before wallet credit', async t => {
   const { dirname } = require('node:path');
   const urllib = require(require.resolve('urllib', { paths: [dirname(require.resolve('alipay-sdk'))] }));

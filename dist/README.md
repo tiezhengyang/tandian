@@ -1,6 +1,8 @@
 # 流光智能探店 Android
 
-构建后，已签名 APK 输出为 `dist/stellar-gen-android-v<版本>.apk`。支持 Android 10 及以上，可浏览模板、编辑素材和草稿。v1.0.7 删除内测连接入口；原设备已保存的服务连接保留，新设备的正式登录与服务开通尚未接入。
+构建后，已签名 APK 输出为 `dist/stellar-gen-android-v<版本>.apk`。支持 Android 10 及以上，可浏览模板、编辑素材和草稿。
+
+联调包构建前，在 PowerShell 中将 `$env:STELLAR_ANDROID_BACKEND_URL` 设为服务端的 `PUBLIC_BASE_URL`（HTTPS 源站），再运行 `python android/build.py`。在「我的」进入设备开通并输入服务方单独发放的接入码。设备安装标识会保留到退出后，以便重新开通时恢复原作品。未配置源站的新装包可本地体验，手机号体验仅在本机显示脱敏号码。接入码只在开通时使用，请勿放入安装包。
 
 「我的」保留 AI 生图 ¥1/张、AI 视频 ¥9.9/条，不显示套餐或预设 ¥99 档。开通的联调账户可见服务端报价和已入账余额。Android 构建使用 Maven Central 官方 `com.alipay.sdk:alipaysdk-android:15.8.42` AAR，构建前以 `STELLAR_ALIPAY_AAR` 指向该文件，构建器验证 SHA-256。商户服务未配置时充值关闭。
 
@@ -24,14 +26,14 @@ v1.0.9 在开通的钱包显示可用余额、累计消费、处理中预占。A
 - 配置 `VOLC_TTS_KEY` 和 `VOLC_SPEAKER` 启用云端语音与可选方言。Windows 本地试跑可以使用系统 TTS。
 - 配置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_WORKSPACE_ID` 启用 AI 口播优化、图像生成与数字人视频。供应商需能读取视频任务的临时签名素材 URL。基础出片使用静态形象配合口播。
 
-## APIMart 相册出片（Android 1.0.4 起）
+## APIMart 文案、生图与出片
 
-1. 保留上述 Android 服务和 HTTPS 配置。在服务器的密钥配置中设置 `APIMART_API_KEY`，并设置 `APIMART_VIDEO_ENABLED=1`。选配 `APIMART_VIDEO_SECONDS`（3–20 秒，默认 8 秒）。APIMart 直接生成视频，不依赖另配 TTS；单独的文案优化和生图不受这一开关影响。
-2. 打开 App，选择门店环境图、产品图和内置 AI 出镜形象，填好文案，再点生成并确认授权。云端模式只上传前两类各自的第一张，加上预设人物图；其余照片仍留在 App 草稿。未启用 APIMart 时保持原出片路径。
-3. 环境图和产品图在服务端默认检查是否为截图；高置信度、单一内容区域才裁剪，普通照片或难以判定的截图保留完整画面，不修改手机原图。必要时可在 App 中手动裁剪后再提交。此项不依赖 APIMart。
-4. APIMart 使用 `kling-v4-flash` 生成 9:16 视频，成功后到「作品」查看。口播由模型参考文案生成，不保证逐字朗读。参考图在 APIMart 生成可凭链接访问的文件，申请保留 3 天；请先在 APIMart 控制台关闭上传超额自动扣费。若真实回包使用其他成片 CDN，只把经核验的 HTTPS 源加到 `APIMART_MEDIA_ORIGINS`。密钥不写入 APK。
+1. 在上述 Android 后端配置 `APIMART_API_KEY`。设置 `APIMART_VIDEO_ENABLED=1` 启用 Magi-2，设置 `APIMART_CREATIVE_ENABLED=1` 启用 DeepSeek 和 GPT Image。密钥只保存在服务端。设置 `APIMART_VIDEO_SECONDS=4` 可测试最短的一条，支持 4–30 整秒，默认 8 秒。钱包的 15 秒付费档需要配置为 15 秒。
+2. 在制作页选择一张门店图、一张产品图，填写文案。可以选 AI 出镜形象，也可以仅展示门店和菜品。需要生成分镜、口播文案或优化产品图提示词时使用 DeepSeek V4.1 Flash；点击生成产品图或虚构形象时使用 GPT Image 2.6 Flare。直接使用已有文案和照片可以省去这些调用。
+3. 点击生成并确认本次素材授权后，App 将选定的图片提交给自己的后端。后端处理图片并以三天保留期上传至 APIMart，再由 Magi-2 生成 1080p 带声视频。已有任务按原编号查询。成片经本地音轨检查后保存，可以在同一设备账号的「作品」打开和回看。模型按文案生成口播，真实样片仍需核对逐字朗读效果。
+4. 首次联调前可在 APIMart 账号检查模型权限、可用余额及上传超额扣费设置。如供应商返回新的媒体下载域名，核验后将其 HTTPS 源加入 `APIMART_MEDIA_ORIGINS`。
 
-使用 `node --test test/apimart.test.js test/apimart-flow.test.js test/album.test.js` 在本地验证，测试不会提交真实付费云端任务。真实出片需单独用合成或有授权的素材验收。
+本地运行 `node --test test/apimart.test.js test/apimart-flow.test.js test/apimart-creative-flow.test.js test/video-queue.test.js` 验证接口及任务恢复。浏览器流程可运行 `node android/tests/check_video_flow.cjs`，需要 Playwright Chromium、Python 和 FFmpeg。以上测试使用模拟供应商。官方文档见 [Magi-2 视频](https://docs.apimart.ai/en/api-reference/videos/magi-2/generation)、[DeepSeek V4.1 Flash](https://apimart.ai/model/llm/deepseek-v4.1-flash) 和 [GPT Image 2.6](https://docs.apimart.ai/en/api-reference/images/gpt-image-2.6/generation)。
 
 ## 第三方 AI 中转站
 

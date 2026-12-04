@@ -1,0 +1,216 @@
+{
+  "skills": [
+    {
+      "id": "viral-alley-wok",
+      "version": 1,
+      "duration": 18,
+      "order": [0, 2, 1],
+      "minimum": [3.0, 5.5, 5.5],
+      "prompt": "18秒街头巷弄爆款探店节奏（悬念反差钩子+浓油酱汁+市井烟火）：前3秒直击“藏在巷子里/每天排队”的反差悬念并快速切入；第二拍紧贴热气腾腾的酱汁或锅气表面慢推微距，突出油润色泽与现炒烟火；第三拍第一视角横移逛进热闹堂食空间；末尾回到诱人招牌整盘特写定格转化。语言短促有节奏，绝不虚构未确认价格或优惠。",
+      "productionSpec": {
+        "hookStyle": "前3秒反差悬念或街角排队代入开场，瞬间打断划屏",
+        "lightingPalette": "琥珀暖灯与深巷暗调高对比，凸显菜品红油与酱汁高光质感",
+        "cameraGrammar": "门头快速稳推 + 菜品45度贴近微距推拉 + 堂食平稳横移 + 整盘俯拍定格",
+        "audioDesign": "干脆有网感开场口播配清晰铁锅滋啦与热闹市井环境音，末拍留半秒余韵",
+        "assetGuidance": {
+          "envTip": "优先选带暖色灯牌的巷弄门头或人声鼎沸的晚间堂食图",
+          "productTip": "优先选刚出锅、带亮油酱汁或焦香表面近景特写的硬菜图",
+          "factTip": "写出「开店位置/现炒现烤工艺/招牌口感」最容易出高完播"
+        },
+        "shots": [
+          {
+            "slot": 0,
+            "role": "presenter",
+            "weight": 3.0,
+            "beatLabel": "3秒反差钩子",
+            "shotType": "中近景",
+            "cameraMove": "快速稳推",
+            "visualFocus": "紧扣店铺位置与强反差卖点直接点题，表情有发现宝藏的惊喜感",
+            "soundCue": "高抓耳开场口播 + 轻微门店街头环境音"
+          },
+          {
+            "slot": 2,
+            "role": "product",
+            "weight": 5.5,
+            "beatLabel": "爆汁锅气微距",
+            "shotType": "超近景微距",
+            "cameraMove": "缓慢推进对焦",
+            "visualFocus": "聚焦菜品油亮纹理、浓郁酱汁与升腾热气，100%保持原菜外形配料",
+            "soundCue": "明显锅气滋滋声与热汤微响衬托食欲"
+          },
+          {
+            "slot": 1,
+            "role": "environment",
+            "weight": 5.5,
+            "beatLabel": "市井堂食代入",
+            "shotType": "第一视角中景",
+            "cameraMove": "平稳横向移镜",
+            "visualFocus": "真实展现店内木桌暖灯、热气氛围与真实坐席布局",
+            "soundCue": "连续口播搭配舒适不吵闹的堂食交谈底噪"
+          },
+          {
+            "slot": 2,
+            "role": "product",
+            "weight": 4.0,
+            "beatLabel": "招牌定格转化",
+            "shotType": "近景俯拍",
+            "cameraMove": "微俯拍定格收尾",
+            "visualFocus": "整份招牌硬菜居中饱满定格，与暖色调门店氛围呼应收口",
+            "soundCue": "结尾干脆利落收声，保留半秒厨房环境余韵"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viral-sensory-macro",
+      "version": 1,
+      "duration": 20,
+      "order": [0, 2, 1],
+      "minimum": [3.5, 6.5, 5.5],
+      "prompt": "20秒五感食欲暴击模板（ASMR拟音+超微距质感+避开手指变形）：前3.5秒直接靠菜品名称与第一口质感吸引停留；随后用长达6.5秒的45度微距与缓慢环绕细致展现融化芝士/流心/炭烤肉汁的表面光影（优先拍食材器皿本身动态光泽与热气，避免复杂筷子手指特写）；中后段顺畅拉开到木桌暖光用餐空间；末尾双焦定格收束。",
+      "productionSpec": {
+        "hookStyle": "直击视觉与口感联想的五感暴击开场，少废话快入正题",
+        "lightingPalette": "商业食品广告级暖调侧逆光，浅景深压暗杂乱背景，放大高光质感",
+        "cameraGrammar": "45度微距环绕 + 景深呼吸推进 + 平稳拉远带出桌面与空间",
+        "audioDesign": "强化ASMR食材酥脆/滋滋/微冒泡声细节配清亮亲切口播",
+        "assetGuidance": {
+          "envTip": "桌面整洁、灯光有暖意氛围的堂食餐区或吧台近景图",
+          "productTip": "能看到拉丝/流心/焦脆表皮或丰富酱料的斜角高清食物特写图",
+          "factTip": "写出「外酥里嫩/现烤拉丝/秘制酱汁」等具体口感形容词"
+        },
+        "shots": [
+          {
+            "slot": 0,
+            "role": "presenter",
+            "weight": 3.5,
+            "beatLabel": "五感暴击开场",
+            "shotType": "近景特写",
+            "cameraMove": "轻缓推镜",
+            "visualFocus": "先声夺人报出菜品诱人特征，在店内光线里自然开场",
+            "soundCue": "清晰近麦口播 + 清脆餐盘与轻快环境音"
+          },
+          {
+            "slot": 2,
+            "role": "product",
+            "weight": 6.5,
+            "beatLabel": "ASMR微距质感",
+            "shotType": "微距斜角",
+            "cameraMove": "缓慢环绕微推",
+            "visualFocus": "紧贴食物表面质感、流心油泡或焦糖色泽，减少手部餐具遮挡防止畸变",
+            "soundCue": "高解析食材滋滋作响与微弱热气氛围音效"
+          },
+          {
+            "slot": 1,
+            "role": "environment",
+            "weight": 5.5,
+            "beatLabel": "暖光餐区延展",
+            "shotType": "中景全景",
+            "cameraMove": "稳步拉远横移",
+            "visualFocus": "由桌面暖光向店内灯饰与座位延展，体现舒适约会小聚质感",
+            "soundCue": "口播娓娓道来配合柔和室内环境氛围声"
+          },
+          {
+            "slot": 2,
+            "role": "product",
+            "weight": 4.5,
+            "beatLabel": "食欲定格收尾",
+            "shotType": "特写定格",
+            "cameraMove": "轻推进锁定中心",
+            "visualFocus": "整份产品主体居中饱满定格，色泽饱满诱人，不加虚假水印字幕",
+            "soundCue": "最后一句干净落下，末拍保留半秒暖场声效"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viral-group-convert",
+      "version": 1,
+      "duration": 25,
+      "order": [0, 1, 2],
+      "minimum": [4.0, 7.0, 8.0],
+      "prompt": "25秒全闭环种草转化流（寻店理由→入店空间信任→硬菜质感拆解→到店号召）：30秒以内最稳核销结构。开场4秒给出专门来打卡的核心理由；第二拍沿门头/点单区/堂食氛围平稳带逛建立到店信任感；第三拍用充足8秒多角度拆解招牌出品新鲜度与扎实份量；末拍回扣推荐并给出明确到店方向，严格只用商家已确认事实。",
+      "productionSpec": {
+        "hookStyle": "寻店测评视角开篇，讲清“为什么专门找来吃”建立真实信任",
+        "lightingPalette": "自然明快且饱满的真实探店色温，兼顾门头识别度与菜品食欲色",
+        "cameraGrammar": "门头迎宾推进 + 第一视角平滑带逛 + 多角度近景呈现 + 正面/桌面定格收尾",
+        "audioDesign": "自然诚恳测评腔口播搭配轻快不喧宾夺主的线下用餐背景音",
+        "assetGuidance": {
+          "envTip": "含明显店招或宽敞亮堂就餐区的门店全景照",
+          "productTip": "体现套餐份量、多菜同框或核心主菜全貌的正面实拍图",
+          "factTip": "填全「门店位置/适合几人吃/必点原因与食材特点」转化率最高"
+        },
+        "shots": [
+          {
+            "slot": 0,
+            "role": "presenter",
+            "weight": 4.0,
+            "beatLabel": "寻店理由切入",
+            "shotType": "中景半身",
+            "cameraMove": "门前稳步推入",
+            "visualFocus": "真实门面背景前真诚开口点明到店动因与核心主角菜品",
+            "soundCue": "自然有说服力开场口播 + 门前街景轻微背景声"
+          },
+          {
+            "slot": 1,
+            "role": "environment",
+            "weight": 7.0,
+            "beatLabel": "入店沉浸带逛",
+            "shotType": "全景带逛",
+            "cameraMove": "平滑推拉环视",
+            "visualFocus": "从入口带到吧台与堂食坐席，忠实展示真实灯光、整洁度与聚餐氛围",
+            "soundCue": "连续平稳讲解配合餐厅自然烟火背景声"
+          },
+          {
+            "slot": 2,
+            "role": "product",
+            "weight": 8.0,
+            "beatLabel": "出品份量拆解",
+            "shotType": "多角度近景",
+            "cameraMove": "稳推切微俯拍",
+            "visualFocus": "全景看份量后再推近展现食材新鲜纹理与光泽，严格保持真实菜色与盘型",
+            "soundCue": "细节介绍配餐盘上桌微响与烤制/沸腾轻音"
+          },
+          {
+            "slot": 2,
+            "role": "product",
+            "weight": 6.0,
+            "beatLabel": "种草到店号召",
+            "shotType": "近景收束",
+            "cameraMove": "轻微后拉同框",
+            "visualFocus": "产品核心画面与门店暖意背景协调收口，真诚推荐到店体验不编价格",
+            "soundCue": "完整收束行动号召口播，声音温暖干脆"
+          }
+        ]
+      }
+    }
+  ],
+  "templates": [
+    {
+      "id": "alley-wok-18s",
+      "name": "烟火巷弄爆炒18秒",
+      "category": "爆品快剪",
+      "rhythm": "18 秒 · 悬念反差爆款",
+      "flow": "3秒反差钩子 → 爆汁锅气微距 → 市井堂食代入 → 招牌定格",
+      "voice": "crisp",
+      "skill": "viral-alley-wok@1"
+    },
+    {
+      "id": "cheese-pull-20s",
+      "name": "爆汁拉丝食欲暴击20秒",
+      "category": "爆品快剪",
+      "rhythm": "20 秒 · 五感ASMR流",
+      "flow": "五感暴击开场 → ASMR微距质感 → 暖光餐区延展 → 食欲定格",
+      "voice": "crisp",
+      "skill": "viral-sensory-macro@1"
+    },
+    {
+      "id": "night-market-25s",
+      "name": "沉浸探店测评转化25秒",
+      "category": "团购种草",
+      "rhythm": "25 秒 · 全闭环种草核销",
+      "flow": "寻店理由切入 → 入店沉浸带逛 → 出品份量拆解 → 到店号召",
+      "voice": "natural",
+      "skill": "viral-group-convert@1"
+    }
+  ]
+}

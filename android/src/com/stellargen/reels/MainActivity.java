@@ -5,9 +5,9 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
@@ -43,11 +43,10 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int PICK_PHOTO = 410;
+    private static final int PICK_MEDIA = 410;
     private static final int TAKE_PHOTO = 411;
-    private static final int AURORA_TOP = Color.rgb(45, 36, 100);
-    private static final int AURORA_BASE = Color.rgb(23, 35, 68);
-    private static final int AURORA_BOTTOM = Color.rgb(22, 58, 95);
+    private static final int STUDIO_LIGHT = Color.rgb(247, 245, 242);
+    private static final int STUDIO_DARK = Color.rgb(18, 17, 16);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView view;
     private ValueCallback<Uri[]> selection;
@@ -57,8 +56,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        boolean darkTheme = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int background = darkTheme ? STUDIO_DARK : STUDIO_LIGHT;
         view = new WebView(this);
-        view.setBackgroundColor(AURORA_BASE);
+        view.setBackgroundColor(background);
         WebView.setWebContentsDebuggingEnabled(false);
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -106,26 +108,31 @@ public final class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView web, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (selection != null) selection.onReceiveValue(null);
                 selection = callback;
-                if (params.isCaptureEnabled() && params.getMode() == FileChooserParams.MODE_OPEN) {
+                boolean wantsVideo = false;
+                for (String type : params.getAcceptTypes()) {
+                    if (type != null && type.startsWith("video/")) wantsVideo = true;
+                }
+                String mimeType = wantsVideo ? "video/mp4" : "image/*";
+                if (!wantsVideo && params.isCaptureEnabled() && params.getMode() == FileChooserParams.MODE_OPEN) {
                     launchCamera();
                     return true;
                 }
                 boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
                 Intent pick = new Intent(Build.VERSION.SDK_INT >= 33 ? MediaStore.ACTION_PICK_IMAGES : Intent.ACTION_OPEN_DOCUMENT);
-                pick.setType("image/*");
+                pick.setType(mimeType);
                 if (Build.VERSION.SDK_INT < 33) pick.addCategory(Intent.CATEGORY_OPENABLE);
                 if (multiple) {
                     pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     if (Build.VERSION.SDK_INT >= 33) pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 6);
                 }
                 try {
-                    startActivityForResult(pick, PICK_PHOTO);
+                    startActivityForResult(pick, PICK_MEDIA);
                 } catch (android.content.ActivityNotFoundException error) {
                     Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    fallback.setType("image/*");
+                    fallback.setType(mimeType);
                     fallback.addCategory(Intent.CATEGORY_OPENABLE);
                     fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
-                    try { startActivityForResult(fallback, PICK_PHOTO); }
+                    try { startActivityForResult(fallback, PICK_MEDIA); }
                     catch (android.content.ActivityNotFoundException unavailable) {
                         selection.onReceiveValue(null);
                         selection = null;
@@ -134,17 +141,18 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        attachStudio();
-        view.loadUrl("https://" + HOST + "/");
+        attachStudio(background, darkTheme);
+        view.loadUrl("https://" + HOST + "/?theme=" + (darkTheme ? "dark" : "light"));
     }
 
-    private void attachStudio() {
+    private void attachStudio(int background, boolean darkTheme) {
         Window window = getWindow();
         if (Build.VERSION.SDK_INT < 30) {
             // Android 10's framework fits the content and adjusts it for the keyboard.
-            window.setStatusBarColor(AURORA_TOP);
-            window.setNavigationBarColor(AURORA_BOTTOM);
-            window.getDecorView().setSystemUiVisibility(0);
+            window.setStatusBarColor(background);
+            window.setNavigationBarColor(background);
+            window.getDecorView().setSystemUiVisibility(darkTheme ? 0 :
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
             setContentView(view);
             return;
         }
@@ -157,11 +165,10 @@ public final class MainActivity extends Activity {
         WindowInsetsController controller = window.getInsetsController();
         int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (controller != null) controller.setSystemBarsAppearance(0, lightBars);
+        if (controller != null) controller.setSystemBarsAppearance(darkTheme ? 0 : lightBars, lightBars);
 
         FrameLayout safeRoot = new FrameLayout(this);
-        safeRoot.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { AURORA_TOP, AURORA_BASE, AURORA_BOTTOM }));
+        safeRoot.setBackgroundColor(background);
         safeRoot.addView(view, new FrameLayout.LayoutParams(-1, -1));
         boolean[] keyboardOpen = {false};
         view.addOnLayoutChangeListener((widget, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -217,7 +224,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == TAKE_PHOTO) { finishCamera(result == RESULT_OK); return; }
-        if (request != PICK_PHOTO || selection == null) return;
+        if (request != PICK_MEDIA || selection == null) return;
         Uri[] files = null;
         if (result == RESULT_OK && data != null) {
             if (data.getClipData() != null) {

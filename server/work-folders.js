@@ -20,9 +20,10 @@ function createWorkFolders(db) {
       db.prepare('DELETE FROM work_assignments WHERE owner=? AND folder=?').run(owner,id);
       return !!db.prepare('DELETE FROM work_folders WHERE owner=? AND id=?').run(owner,id).changes;
     },
-    folderOf: (owner,job) => db.prepare('SELECT folder FROM work_assignments WHERE owner=? AND job=?').get(owner,job)?.folder ?? null,
+    folderOf: (owner,job) => db.prepare(`SELECT a.folder FROM work_assignments a
+      JOIN jobs j ON j.owner=a.owner AND j.id=a.job WHERE a.owner=? AND a.job=? AND j.deleted_at IS NULL`).get(owner,job)?.folder ?? null,
     assign(owner,job,folder) {
-      if (!db.prepare('SELECT 1 FROM jobs WHERE owner=? AND id=?').get(owner,job) || (folder !== null && (typeof folder !== 'string' || !owns.get(owner,folder)))) return false;
+      if (!db.prepare('SELECT 1 FROM jobs WHERE owner=? AND id=? AND deleted_at IS NULL').get(owner,job) || (folder !== null && (typeof folder !== 'string' || !owns.get(owner,folder)))) return false;
       if (folder === null) unset.run(owner,job);
       else db.prepare('INSERT INTO work_assignments VALUES (?,?,?) ON CONFLICT(owner,job) DO UPDATE SET folder=excluded.folder').run(owner,job,folder);
       return true;

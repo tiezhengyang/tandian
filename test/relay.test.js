@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { createRelay } = require('../server/relay');
+const { createRelay, createApimartCreative } = require('../server/relay');
 
 const env = {
   AI_RELAY_API_KEY: 'test-credential',
@@ -87,4 +87,20 @@ test('relay requires HTTPS and reports HTTP failures without echoing provider re
   assert.throws(() => createRelay({ ...env, AI_RELAY_BASE_URL: 'http://relay.example' }), /HTTPS/);
   const relay = createRelay(env, () => new Response('secret-details', { status: 401 }));
   await assert.rejects(relay.chat([]), { message: 'AI 中转站返回 HTTP 401。' });
+});
+
+test('APIMart creative polling retries reads only and rejects untrusted image results', async () => {
+  const settings = { APIMART_CREATIVE_ENABLED: '1', APIMART_API_KEY: 'test-credential' };
+  assert.equal(createApimartCreative({}), null);
+  assert.throws(() => createApimartCreative({ APIMART_CREATIVE_ENABLED: '1' }), /APIMART_API_KEY/);
+  let reads = 0;
+  const service = createApimartCreative(settings, async (url, options) => {
+    assert.equal(url, 'https://api.apimart.ai/v1/tasks/known_task');
+    assert.equal(options.method, 'GET');
+    if (++reads === 1) return new Response('', { status: 503 });
+    if (reads === 2) return Response.json({ code: 200, data: { status: 'processing' } });
+    return Response.json({ code: 200, data: { status: 'completed', result: { images: [{ url: ['https://unknown.example/result.jpeg'] }] } } });
+  }, async () => {});
+  await assert.rejects(service.waitImage('known_task'), /域名/);
+  assert.equal(reads, 3);
 });

@@ -7,7 +7,7 @@ const { createApimart, reelPrompt } = require('../server/apimart');
 
 const key = 'mock-not-a-real-key';
 const root = 'https://api.apimart.ai/v1';
-const image = 'https://upload.apimart.ai/f/image/example.jpg';
+const image = 'https://getapib.org/f/image/example.jpg';
 const video = 'https://upload.apimart.ai/f/video/example.mp4';
 const env = { APIMART_API_KEY: key, APIMART_VIDEO_ENABLED: '1' };
 const json = value => Response.json(value);
@@ -31,9 +31,10 @@ test('uploads a normalized JPEG with explicit 3-day retention, submits three ref
     }
     if (target === root + '/videos/generations') {
       const body = JSON.parse(options.body);
-      assert.equal(body.model, 'kling-v4-flash');
+      assert.equal(body.model, 'magi-2');
       assert.equal(body.aspect_ratio, '9:16');
-      assert.equal(body.resolution, '720p');
+      assert.equal(body.resolution, '1080p');
+      assert.equal(body.generate_audio, true);
       assert.equal(body.duration, 8);
       assert.equal(body.omni_reference_task_type, 'reference');
       assert.deepEqual(body.image_with_roles, Array(3).fill({ url: image, role: 'reference_image' }));
@@ -41,8 +42,9 @@ test('uploads a normalized JPEG with explicit 3-day retention, submits three ref
       return json({ code: 200, data: [{ task_id: 'task-abc_123' }] });
     }
     if (target === root + '/tasks/task-abc_123') {
-      return json({ code: 200, data: calls.filter(x => x === target).length === 1
-        ? { status: 'processing' } : { status: 'completed', result: { videos: [{ url: [video] }] } } });
+      const step = calls.filter(x => x === target).length;
+      const status = ['pending', 'processing', 'completed'][step - 1];
+      return json({ code: 200, data: { status, ...(status === 'completed' ? { result: { videos: [{ url: [video] }] } } : {}) } });
     }
     assert.equal(target, video);
     assert.equal(options.headers?.Authorization, undefined);
@@ -54,7 +56,31 @@ test('uploads a normalized JPEG with explicit 3-day retention, submits three ref
   assert.equal(await apimart.submit(urls, prompt), 'task-abc_123');
   await apimart.download(await apimart.wait('task-abc_123'), output);
   assert.equal(await readFile(output, 'utf8'), 'test-bytes');
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 8);
+});
+
+test('MAGI-2 accepts only 4 to 30 whole seconds', () => {
+  for (const duration of [4, 15, 30]) {
+    assert.equal(createApimart({ ...env, APIMART_VIDEO_SECONDS: String(duration) }).duration, duration);
+  }
+  for (const duration of [3, 4.5, 31]) {
+    assert.throws(() => createApimart({ ...env, APIMART_VIDEO_SECONDS: String(duration) }), /4–30/);
+  }
+});
+
+test('outstanding or temporarily unreachable tasks keep their original IDs at the polling deadline', async () => {
+  for (const reachable of [true, false]) {
+    let clock = 0;
+    const api = createApimart(env, {
+      now: () => clock, pause: async () => { clock += 12 * 60 * 1000; },
+      fetch: async url => {
+        assert.equal(url, root + '/tasks/original-id');
+        if (!reachable) throw new Error('temporary network outage');
+        return json({ data: { status: 'processing' } });
+      },
+    });
+    await assert.rejects(api.wait('original-id'), { code: 'APIMART_TASK_PENDING' });
+  }
 });
 
 test('defaults to disabled and rejects unconfigured CDN, malformed task and unconfirmed billing without leaking secrets', async () => {
@@ -64,6 +90,15 @@ test('defaults to disabled and rejects unconfigured CDN, malformed task and unco
   await assert.rejects(api.download('https://evil.example/movie.mp4', 'unused'), /来源/);
   await assert.rejects(api.wait('../query'), /编号/);
   await assert.rejects(api.wait('task-failed'), error => error.message.includes('未生成') && !error.message.includes(key));
+});
+
+test('a temporary CDN outage keeps an accepted video recoverable', async () => {
+  const api = createApimart(env, { fetch: async (url, options) => {
+    assert.equal(url, video);
+    assert.equal(options.headers?.Authorization, undefined);
+    return new Response(null, { status: 503 });
+  } });
+  await assert.rejects(api.download(video, 'unused'), { code: 'APIMART_TASK_PENDING' });
 });
 
 test('does not continue to a video purchase after APIMart reports charged upload overage', async t => {
@@ -81,8 +116,10 @@ test('submits the edited storyboard intact in the selected landscape format', as
   const api = createApimart(env, { fetch: async (_url, { body }) => {
     const request = JSON.parse(body);
     assert.equal(request.aspect_ratio, '16:9');
+    assert.equal(request.duration, 15);
     assert.ok(request.prompt.includes(storyboard));
     return json({ data: [{ task_id: 'landscape-one' }] });
   } });
-  assert.equal(await api.submit([image, image, image], prompt, '16:9'), 'landscape-one');
+  await assert.rejects(api.submit([image, image, image], prompt, '16:9', 3), /4–30/);
+  assert.equal(await api.submit([image, image, image], prompt, '16:9', 15), 'landscape-one');
 });

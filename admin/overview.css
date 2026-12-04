@@ -1,0 +1,132 @@
+.overview-report {
+  --report-pad: clamp(16px, 2vw, 28px);
+  --plot-ground: #292723;
+  --plot-ink: #fffaf4;
+  --plot-muted: #cec7bc;
+  --plot-line: #5a5650;
+}
+
+.overview-report .period-toolbar { margin-bottom: 18px; }
+.overview-report .period-picker { padding: 3px; background: var(--wash); }
+.overview-report .period-picker a { min-height: 36px; }
+.overview-report .period-picker a[aria-current=page] { color: white; background: var(--ink); }
+.overview-report .stats { padding: 22px 0; }
+.overview-report .stat { padding-inline: var(--report-pad); gap: 10px; }
+.overview-report .stat strong {
+  font-size: clamp(1.85rem, 2.7vw, 2.65rem);
+  font-weight: 650; line-height: 1.08; letter-spacing: -.035em;
+}
+.overview-report .stat .stat-unavailable { font-size: 1.06rem; line-height: 1.4; align-self: end; }
+.overview-report .stat .label { color: var(--muted); font-weight: 600; }
+
+.overview-report .dashboard-pair { grid-template-columns: minmax(0, 1.85fr) minmax(250px, 1fr); }
+.overview-report .section-head { padding: 20px var(--report-pad) 14px; align-items: baseline; }
+.overview-report .section-head h2 { font-size: 1.16rem; letter-spacing: -.018em; }
+.overview-report .trend-panel { background: var(--plot-ground); color: var(--plot-ink); border-color: var(--plot-ground); }
+.overview-report .trend-panel .section-head { flex-wrap: wrap; gap: 4px 12px; padding-bottom: 8px; }
+.overview-report .trend-panel .section-head p { color: var(--plot-muted); }
+.overview-report .chart-wrap { margin: 0; padding: 0 var(--report-pad) 14px; }
+.overview-report .legend { margin: 0 0 5px; gap: 7px 16px; color: var(--plot-muted); }
+.overview-report .legend span { gap: 5px; }
+.overview-report .legend b { font-weight: 650; color: var(--plot-ink); }
+.overview-report .trend text { fill: var(--plot-muted); font-size: 12px; }
+.overview-report .trend line { stroke: var(--plot-line); vector-effect: non-scaling-stroke; }
+.overview-report .trend .complete, .overview-report .legend .complete { fill: #9ecab0; background: #9ecab0; }
+.overview-report .trend .progress, .overview-report .legend .progress { fill: #d7c295; background: #d7c295; }
+.overview-report .trend .failure, .overview-report .legend .failure { fill: #f18c73; background: #f18c73; }
+.overview-report .trend .zero { fill: var(--plot-line); }
+.overview-report .trend-details { margin-top: 6px; border-top: 1px solid var(--plot-line); }
+.overview-report .trend-details summary {
+  cursor: pointer; color: var(--plot-muted); width: fit-content;
+  min-height: 34px; padding: 8px 4px 2px 0; font-size: .8rem;
+}
+.overview-report .trend-details summary:hover, .overview-report .trend-empty a:hover { color: var(--plot-ink); }
+.overview-report .trend-table {
+  overflow: auto; max-height: 240px; margin: 4px 0 8px;
+  scrollbar-color: #797369 var(--plot-ground);
+}
+.overview-report .trend-table table { font-size: .84rem; }
+.overview-report .trend-table :is(th, td) {
+  text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--plot-line);
+  color: var(--plot-ink); background: var(--plot-ground); white-space: nowrap;
+}
+.overview-report .trend-table thead th { position: sticky; top: 0; color: var(--plot-muted); }
+.overview-report .trend-table th:first-child { text-align: left; padding-left: 0; }
+.overview-report .trend-table tbody th { font-weight: 500; }
+.overview-report .trend-empty {
+  flex: 1; min-height: 175px; padding: 24px var(--report-pad) 34px;
+  display: grid; place-content: center; justify-items: center; gap: 9px; color: var(--plot-muted);
+}
+.overview-report .trend-empty > .icon { width: 28px; height: 28px; }
+.overview-report .trend-empty strong { font-size: .94rem; font-weight: 550; color: var(--plot-ink); }
+.overview-report .trend-empty a { color: var(--plot-muted); text-decoration: underline; }
+.overview-report .trend-panel :focus-visible { outline-color: #ffc7af; }
+
+.overview-report .run-panel { display: flex; flex-direction: column; align-self: start; }
+.overview-report .dashboard-pair:not(:has(.trend-details[open])) .run-panel { align-self: stretch; }
+.overview-report .run-live { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 0 var(--report-pad) 20px; }
+.overview-report .run-live a { display: grid; gap: 5px; color: var(--ink); text-decoration: none; }
+.overview-report .run-live a + a { border-inline-start: 1px solid var(--border); padding-inline-start: 16px; }
+.overview-report .run-live a span { color: var(--muted); font-size: .84rem; }
+.overview-report .run-live a strong { font-size: 1.65rem; font-weight: 600; line-height: 1.12; }
+.overview-report .run-live a:hover strong { color: var(--red); }
+.overview-report .run-period {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin: 0 var(--report-pad); border-top: 1px solid var(--border); padding-top: 14px;
+}
+.overview-report .run-period h3 { font-size: .86rem; }
+.overview-report .run-period span { color: var(--muted); font-size: .8rem; }
+.overview-report .queue { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; padding: 4px var(--report-pad) 13px; }
+.overview-report .queue a, .overview-report .queue-row { min-height: 34px; border: 0; }
+.overview-report .queue a { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.overview-report .queue strong { font-weight: 600; }
+.overview-report .health-grid { padding: 0 var(--report-pad) 16px; gap: 0 32px; }
+.overview-report .health-indicator summary { min-height: 43px; gap: 8px; }
+.overview-report .health-name small { font-size: .76rem; }
+.overview-report .health .attention { color: #a93423; }
+
+@media (min-width: 1500px) {
+  .overview-report .dashboard-pair { grid-template-columns: minmax(0, 1.7fr) minmax(290px, 1fr); }
+}
+@media (max-width: 980px) {
+  .overview-report .dashboard-pair { grid-template-columns: minmax(0,1.55fr) minmax(212px,1fr); gap: 13px; }
+  .overview-report .section-head { gap: 6px; }
+  .overview-report .run-period { flex-wrap: wrap; }
+}
+@media (max-width: 650px) {
+  .overview-report .stats { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 0; }
+  .overview-report .stat { margin: 0; padding: 14px var(--report-pad); gap: 7px; }
+  .overview-report .stat:nth-child(3) { border-inline-start: 0; }
+  .overview-report .stat:nth-child(n+3) { border-top: 1px solid var(--border); }
+  .overview-report .stat strong { font-size: 1.8rem; }
+  .overview-report .stat .stat-unavailable { font-size: .95rem; }
+  .overview-report .dashboard-pair { grid-template-columns: minmax(0,1fr); gap: 15px; }
+  .overview-report .trend text { font-size: 19px; }
+  .overview-report .trend-table :is(th,td) { padding-inline: 5px; }
+  .overview-report .legend { gap: 5px 12px; }
+  .overview-report .trend-empty { min-height: 155px; }
+  .overview-report .health-grid { grid-template-columns: 1fr; }
+  .overview-jobs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .overview-jobs table, .overview-jobs tbody { display: block; }
+  .overview-jobs tbody tr {
+    display: grid; grid-template-columns: minmax(0,1fr) auto;
+    grid-template-areas: 'task status' 'merchant merchant' 'time review';
+    align-items: baseline; gap: 6px 12px; padding: 13px var(--report-pad); border-top: 1px solid var(--border);
+  }
+  .overview-jobs tbody td { min-width: 0; border: 0; padding: 0; }
+  .overview-jobs td:first-child { grid-area: task; }
+  .overview-jobs td:nth-child(2) { grid-area: merchant; overflow-wrap: anywhere; }
+  .overview-jobs td:nth-child(3) { grid-area: status; text-align: end; }
+  .overview-jobs td:nth-child(4) { grid-area: review; text-align: end; }
+  .overview-jobs td:nth-child(5) { grid-area: time; }
+  .overview-jobs td:nth-child(n+4), .overview-jobs td:nth-child(2) a { color: var(--muted); font-size: .8rem; font-weight: 500; }
+  .overview-jobs td:is(:nth-child(2),:nth-child(4))::before { content: attr(data-label); font-size: .76rem; color: var(--muted); margin-inline-end: 5px; }
+  .overview-jobs .record-title, .overview-jobs td:first-child small { display: inline; }
+  .overview-jobs td:first-child small { margin-inline-start: 6px; }
+}
+@media (forced-colors: active) {
+  .overview-report .trend line { stroke: GrayText; }
+  .overview-report .trend text { fill: CanvasText; }
+  .overview-report .trend rect:not([fill="transparent"]) { stroke: CanvasText; }
+  .overview-report .trend-details { border-color: GrayText; }
+}

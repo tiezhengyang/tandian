@@ -46,7 +46,9 @@ globalThis.fetch = async (url, options) => {
     throw new Error('unexpected vendor call: ' + address);
   }
   if (address === cdn + 'video/wallet.mp4') {
-    return new Response(fs.readFileSync(process.env.STELLAR_MOCK_VIDEO), { headers: { 'Content-Type': 'video/mp4' } });
+    const override = process.env.STELLAR_MOCK_OUTPUT;
+    const path = fs.existsSync(override) ? fs.readFileSync(override, 'utf8') : process.env.STELLAR_MOCK_VIDEO;
+    return new Response(fs.readFileSync(path), { headers: { 'Content-Type': 'video/mp4' } });
   }
   throw new Error('unexpected network call: ' + address);
 };
@@ -61,7 +63,7 @@ function signedNotify(orderId, tradeNo, total) {
   return new URLSearchParams(fields);
 }
 
-test('wallet flow: reserve, bill READY, release FAILED, refresh after each step', { timeout: 300000 }, async t => {
+for (const presenter of [false, true]) test(`wallet reserves, bills READY and releases FAILED for ${presenter ? 'a fixed 15s presenter template with an 8s default' : 'standard video'}`, { timeout: 300000 }, async t => {
   const dir = await mkdtemp(join(process.env.TMPDIR || tmpdir(), 'stellar-wallet-flow-'));
   let child;
   let exited;
@@ -90,14 +92,16 @@ test('wallet flow: reserve, bill READY, release FAILED, refresh after each step'
   const derived = createHmac('sha256', 'mock-secret-for-wallet-flow-test-only').update('android:' + installation).digest('hex');
   assert.match(derived, /^[a-f0-9]{64}$/);
   const failFile = join(dir, 'vendor-fail');
+  const mockOutput = join(dir, 'vendor-output');
   child = spawn(process.execPath, ['--require', script, 'server/index.js'], {
     env: { ...process.env, APP_MODE: 'android', DATA_DIR: join(dir, 'runtime'), PORT: String(port), BIND: '127.0.0.1',
       PUBLIC_BASE_URL: 'https://stellar-wallet-test.invalid', SESSION_SECRET: 'mock-secret-for-wallet-flow-test-only',
-      ANDROID_ACCESS_CODE: access, APIMART_API_KEY: 'mock-key-no-network', APIMART_VIDEO_ENABLED: '1', APIMART_VIDEO_SECONDS: '15',
+      ANDROID_ACCESS_CODE: access, APIMART_API_KEY: 'mock-key-no-network', APIMART_VIDEO_ENABLED: '1', APIMART_VIDEO_SECONDS: presenter ? '8' : '15',
       ALIPAY_ENABLED: '1', ANDROID_WALLET_BILLING: '1', ALIPAY_APP_ID: appId, ALIPAY_SELLER_ID: sellerId,
       ALIPAY_APP_PRIVATE_KEY: merchant.privateKey, ALIPAY_PUBLIC_KEY: alipay.publicKey,
       ALIPAY_RECHARGE_FEN: '1000', ALIPAY_WALLET_OWNERS: derived,
-      STELLAR_MOCK_VIDEO: clip, STELLAR_MOCK_CALLS: calls, STELLAR_MOCK_FAIL: failFile },
+      LIVE_USER_RENDER_LIMIT: '4', STELLAR_MOCK_VIDEO: clip, STELLAR_MOCK_CALLS: calls, STELLAR_MOCK_FAIL: failFile,
+      STELLAR_MOCK_OUTPUT: mockOutput },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   exited = once(child, 'exit');
@@ -115,11 +119,19 @@ test('wallet flow: reserve, bill READY, release FAILED, refresh after each step'
     body: JSON.stringify({ androidCode: access, installation }) });
   assert.equal(session.status, 200, await session.clone().text());
   const { token, walletBilling, alipayRecharge } = await session.json();
-  assert.deepEqual(walletBilling, { imageFen: 100, videoFen: 990, videoPrices: { 15: 990, 30: 1990, 60: 3990 } });
+  assert.deepEqual(walletBilling, { imageFen: 100, videoFen: presenter ? null : 990, videoPrices: { 15: 990, 30: 1990, 60: 3990 }, presenterVideoFen: 990 });
   assert.equal(alipayRecharge.enabled, true);
   assert.equal(alipayRecharge.amountFen, 1000);
   const reauthorized = { Authorization: 'Bearer ' + token };
   const wallet = async () => (await fetchLocal('/api/android/alipay/wallet', { headers: reauthorized })).json();
+  async function terminalJob(id) {
+    for (let i = 0; i < 240; i++) {
+      const job = await (await fetchLocal('/api/jobs/' + id, { headers: reauthorized })).json();
+      if (['READY', 'FAILED'].includes(job.state)) return job;
+      await delay(250);
+    }
+    throw new Error('Job did not finish: ' + logs);
+  }
   assert.deepEqual(await wallet(), { balanceFen: 0, spentFen: 0, heldFen: 0, pendingOrderId: null });
 
   // 1) Insufficient balance: submit before any credit -> 402, no job, no vendor call.
@@ -138,7 +150,11 @@ test('wallet flow: reserve, bill READY, release FAILED, refresh after each step'
   const manifest = { shop: '合成测试店', dish: '示例产品', detail: '', environmentCount: 1, productCount: 1,
     preset: 'host-lin', language: 'zh', aspectRatio: '9:16', voice: 'natural', accent: 'standard',
     videoModel: 'standard', storyboard: '开场｜口播「看看这家店。」\n产品｜口播「近一点看这道菜。」',
-    cloudMediaConsent: true, walletQuoteFen: 990 };
+    cloudMediaConsent: true, walletQuoteFen: 990, ...(presenter ? { templateId: 'food-host-guide-v1', presenterCopy: '欢迎来本店看看。' } : {}) };
+  if (presenter) {
+    assert.equal((await submit('wallet-coffee-unsupported', { ...manifest, templateId: 'coffee-counter-v1' })).status, 503);
+    assert.equal((await submit('wallet-presenter-bad-price', { ...manifest, walletQuoteFen: 0 })).status, 409);
+  }
   const poor = await submit('wallet-flow-key-0001', manifest);
   assert.equal(poor.status, 402, await poor.clone().text());
   assert.equal((await poor.json()).message, '可用余额不足，请先充值。');
@@ -174,12 +190,22 @@ test('wallet flow: reserve, bill READY, release FAILED, refresh after each step'
   assert.deepEqual(await wallet(), { balanceFen: 10, spentFen: 0, heldFen: 990, pendingOrderId: null });
 
   // 5) Success: mock vendor delivers a 15s MP4 -> READY bills the reserved amount once.
-  let state;
-  for (let i = 0; i < 240 && !['READY', 'FAILED'].includes(state); i++) {
-    await delay(250);
-    state = (await (await fetchLocal('/api/jobs/' + job.id, { headers: reauthorized })).json()).state;
-  }
-  assert.equal(state, 'READY', logs);
+  const ready = await terminalJob(job.id);
+  assert.equal(ready.state, 'READY', logs);
+  const preflight = await fetchLocal('/api/jobs/' + job.id, { method: 'OPTIONS', headers: {
+    Origin: 'https://appassets.androidplatform.net', 'Access-Control-Request-Method': 'DELETE',
+    'Access-Control-Request-Headers': 'authorization',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.ok(preflight.headers.get('Access-Control-Allow-Methods').split(/,\s*/).includes('DELETE'));
+  const deleteWork = id => fetchLocal('/api/jobs/' + id, { method: 'DELETE', headers: reauthorized });
+  assert.equal((await deleteWork(job.id)).status, 204);
+  assert.equal((await deleteWork(job.id)).status, 204, 'retry after a lost deletion response');
+  assert.equal((await fetchLocal('/api/jobs/' + job.id, { headers: reauthorized })).status, 404);
+  const signedVideo = new URL(ready.videoUrl);
+  assert.equal((await fetchLocal(signedVideo.pathname + signedVideo.search)).status, 404);
+  assert.equal((await submit('wallet-flow-key-0001', manifest)).status, 410);
+  assert.deepEqual(await (await fetchLocal('/api/jobs', { headers: reauthorized })).json(), []);
   assert.deepEqual(await wallet(), { balanceFen: 10, spentFen: 990, heldFen: 0, pendingOrderId: null });
 
   // 6) Failure: vendor outage on the next job -> FAILED releases the reservation.
@@ -198,22 +224,42 @@ test('wallet flow: reserve, bill READY, release FAILED, refresh after each step'
   // Arm the mock vendor outage, submit, then restore it.
   await writeFile(failFile, '1');
   const failKey = 'wallet-flow-key-0002';
-  const failed = await submit(failKey, { ...manifest, storyboard: '开场｜口播「失败释放测试文案。」' });
+  const failedAspect = presenter ? '9:16' : '16:9';
+  const failed = await submit(failKey, { ...manifest, aspectRatio: failedAspect, storyboard: '开场｜口播「失败释放测试文案。」' });
   assert.equal(failed.status, 202, await failed.clone().text());
   const failJob = await failed.json();
+  assert.equal(failJob.aspectRatio, failedAspect);
   assert.notEqual(failJob.id, job.id);
   assert.deepEqual(await wallet(), { balanceFen: 20, spentFen: 990, heldFen: 990, pendingOrderId: null });
-  state = null;
-  for (let i = 0; i < 240 && !['READY', 'FAILED'].includes(state); i++) {
-    await delay(250);
-    state = (await (await fetchLocal('/api/jobs/' + failJob.id, { headers: reauthorized })).json()).state;
-  }
-  assert.equal(state, 'FAILED', logs);
+  assert.equal((await terminalJob(failJob.id)).state, 'FAILED', logs);
+  assert.equal((await deleteWork(failJob.id)).status, 204);
   assert.deepEqual(await wallet(), { balanceFen: 1010, spentFen: 990, heldFen: 0, pendingOrderId: null });
   await rm(failFile, { force: true });
+
+  // Both media failures have the requested duration but must release the reservation.
+  for (const { name, audioInput, audioOutput, error } of [
+    { name: 'no-audio', audioInput: [], audioOutput: ['-an'], error: /缺少音轨/ },
+    { name: 'silent', audioInput: ['-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono'],
+      audioOutput: ['-map', '1:a:0', '-c:a', 'aac', '-shortest'], error: /静音/ },
+  ]) {
+    const badClip = join(dir, name + '.mp4');
+    await exec(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-i', clip, ...audioInput,
+      '-map', '0:v:0', '-c:v', 'copy', ...audioOutput, badClip]);
+    await writeFile(mockOutput, badClip);
+    const response = await submit('wallet-flow-' + name, manifest);
+    assert.equal(response.status, 202, await response.clone().text());
+    const finished = await terminalJob((await response.json()).id);
+    assert.equal(finished.state, 'FAILED', logs);
+    assert.match(finished.error, error);
+    assert.equal(finished.videoUrl, null);
+    assert.deepEqual(await wallet(), { balanceFen: 1010, spentFen: 990, heldFen: 0, pendingOrderId: null });
+  }
+
+  // The two deleted tasks still count toward the four-task rolling limit.
+  assert.equal((await submit('wallet-flow-after-limit', manifest)).status, 429);
 
   // Only the mocked vendor endpoints were ever contacted.
   const requests = (await readFile(calls, 'utf8')).trim().split('\n');
   assert.ok(requests.every(url => url.startsWith(api) || url.startsWith(cdn)), requests.join(' '));
-  assert.ok(requests.some(url => url.endsWith('/videos/generations')));
+  assert.equal(requests.filter(url => url.endsWith('/videos/generations')).length, 4);
 });

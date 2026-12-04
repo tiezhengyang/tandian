@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T22:56:00+08:00",
+  "title": "Design System: 流光智能探店 · 食光导演台",
+  "extensions": {
+    "colorMeta": {
+      "vermilion-flame": {
+        "role": "primary",
+        "displayName": "朱砂焰橙",
+        "canonical": "#d93e22",
+        "tonalRamp": ["#4a1106", "#7a1e0d", "#9e2814", "#c23319", "#d93e22", "#ff7256", "#ffb4a3", "#fdece8"]
+      },
+      "porcelain-ground": {
+        "role": "neutral",
+        "displayName": "暖瓷工作台",
+        "canonical": "#f7f5f2",
+        "tonalRamp": ["#121110", "#1c1a18", "#272421", "#635b54", "#8c837a", "#e6e1da", "#f0ede8", "#f7f5f2"]
+      },
+      "director-slate": {
+        "role": "secondary",
+        "displayName": "导演监视器深炭",
+        "canonical": "#1d1a18",
+        "tonalRamp": ["#121110", "#1d1a18", "#2d2825", "#4a433e", "#787068", "#aba299", "#e6e1da", "#faf8f5"]
+      },
+      "ready-emerald": {
+        "role": "semantic",
+        "displayName": "成片确认绿",
+        "canonical": "#157a4c",
+        "tonalRamp": ["#0a291a", "#10472e", "#157a4c", "#2ca36b", "#5ed496", "#a8ecc6", "#d4f5e2", "#e7f6ee"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "页面主标题", "purpose": "模板广场、制作台与核对页顶部标题。" },
+      "headline": { "displayName": "主推标题", "purpose": "导演监视器作品名与主打模板标题。" },
+      "title": { "displayName": "分节标题", "purpose": "卡片与面板内部主标题。" },
+      "body": { "displayName": "表单与口播正文", "purpose": "16px 基准正文与输入框文字，防止 Android WebView 缩放。" },
+      "label": { "displayName": "状态与导航标签", "purpose": "底部导航、步骤状态与等宽价格数字。" }
+    },
+    "shadows": [
+      {
+        "name": "card-soft",
+        "value": "0 2px 10px -2px rgba(24, 21, 19, 0.06)",
+        "purpose": "亮色模式下卡片的轻量化地面分离；暗色模式置空。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "ui-standard",
+        "value": "180ms ease",
+        "purpose": "按钮状态切换与进度条过渡；prefers-reduced-motion 下归零。"
+      }
+    ],
+    "breakpoints": [
+      { "name": "narrow-phone", "value": "340px" },
+      { "name": "phone-shell-max", "value": "680px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "52px 高度核心提交按钮，用于复刻模板、前往核对与提交生成。",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">使用模板</button>",
+      "css": ".ds-btn-primary { display:inline-flex; align-items:center; justify-content:center; min-height:52px; padding:10px 18px; border:1px solid transparent; border-radius:12px; background:#d93e22; color:#ffffff; font-weight:700; font-size:15px; cursor:pointer; transition:background-color 180ms ease, transform 120ms ease; } .ds-btn-primary:hover { background:#c23319; } .ds-btn-primary:active { transform:scale(0.985); } .ds-btn-primary:focus-visible { outline:2px solid #cc381e; outline-offset:2px; }"
+    },
+    {
+      "name": "3-Beat Shot-Track Ribbon",
+      "kind": "custom",
+      "refersTo": "card-surface",
+      "description": "探店模板卡片内嵌的三段式镜头节拍条，直观展示开场、门店与菜品顺序。",
+      "html": "<div class=\"ds-beats\"><span class=\"ds-beat\"><i>1</i>网红开场</span><span class=\"ds-arrow\">›</span><span class=\"ds-beat\"><i>2</i>招牌菜特写</span><span class=\"ds-arrow\">›</span><span class=\"ds-beat\"><i>3</i>门店收尾</span></div>",
+      "css": ".ds-beats { display:flex; align-items:center; flex-wrap:wrap; gap:4px; } .ds-beat { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:6px; background:#f0ede8; color:#181513; font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; } .ds-beat i { font-style:normal; color:#cc381e; font-weight:800; } .ds-arrow { color:#635b54; font-size:11px; }"
+    },
+    {
+      "name": "Director Monitor Card",
+      "kind": "card",
+      "refersTo": "director-monitor",
+      "description": "制作台顶部深炭监视器卡片，聚合画幅标签、复刻模板胶囊、四段进度与主推进按钮。",
+      "html": "<div class=\"ds-monitor\"><div class=\"ds-monitor-top\"><strong>桂花蛋糕的探店视频</strong><span>9:16 竖屏</span></div><div class=\"ds-monitor-pill\">正在复刻 · 招牌菜快剪</div><div class=\"ds-monitor-bar\"><span></span></div><button class=\"ds-monitor-cta\" type=\"button\">核对并生成</button></div>",
+      "css": ".ds-monitor { padding:18px; border-radius:18px; background:#1d1a18; color:#faf8f5; border:1px solid rgba(255,255,255,0.08); display:grid; gap:10px; } .ds-monitor-top { display:flex; justify-content:space-between; align-items:center; font-size:18px; } .ds-monitor-top span { padding:3px 9px; border-radius:999px; background:rgba(255,255,255,0.12); font-size:12px; font-weight:600; } .ds-monitor-pill { justify-self:start; padding:3px 10px; border-radius:999px; background:rgba(255,114,86,0.18); color:#ffb4a3; font-size:12px; font-weight:650; } .ds-monitor-bar { height:7px; border-radius:999px; background:rgba(255,255,255,0.14); overflow:hidden; } .ds-monitor-bar span { display:block; width:100%; height:100%; background:linear-gradient(90deg,#ff7256,#ffa07a); } .ds-monitor-cta { min-height:52px; border:0; border-radius:12px; background:#ff7256; color:#1a0a06; font-weight:750; font-size:15px; cursor:pointer; }"
+    },
+    {
+      "name": "Bottom Navigation Bar",
+      "kind": "nav",
+      "refersTo": "card-surface",
+      "description": "Material 3 固定四栏底部导航，支持胶囊选中态与账户微字余额。",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-nav-item active\" type=\"button\"><span>模板</span></button><button class=\"ds-nav-item\" type=\"button\"><span>制作</span></button><button class=\"ds-nav-item\" type=\"button\"><span>作品</span></button><button class=\"ds-nav-item\" type=\"button\"><span>我的</span></button></nav>",
+      "css": ".ds-nav { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:6px 10px 8px; border-top:1px solid #e6e1da; background:rgba(255,255,255,0.92); } .ds-nav-item { min-height:54px; border:0; border-radius:14px; background:transparent; color:#635b54; font-size:12px; font-weight:500; cursor:pointer; } .ds-nav-item.active { background:#fdece8; color:#9e2814; font-weight:700; }"
+    },
+    {
+      "name": "Standard Form Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "48px 高、16px 字号防自动缩放输入框。",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"例如 河岸咖啡\">",
+      "css": ".ds-input { width:100%; min-height:48px; padding:10px 12px; border:1px solid #8c837a; border-radius:12px; background:#ffffff; color:#181513; font-size:16px; caret-color:#cc381e; } .ds-input:focus { outline:2px solid #cc381e; outline-offset:2px; border-color:#cc381e; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Director's Shot-Sheet Studio (食光导演台)",
+    "overview": "流光智能探店面向独立餐饮门店的店主与运营人员。界面拒绝廉价的霓虹 AI 玻璃装饰与呆板的桌面填报表单，以“暖瓷工作台 + 暗房导演监视器”的视觉秩序服务手机单手操作：日间亮色模式保证餐厅自然光与强光下的高辨识度，暗色模式提供影院级深炭剪辑台体验，双主题保持相同的结构层级与色彩语义。",
+    "keyCharacteristics": [
+      "样片与操作分离：美食摄影独立占据视觉画框，标题、节拍条与复刻按钮位于画框外，避免文字遮挡菜品细节。",
+      "三段式节拍条签名交互：每张模板卡直观拆解镜头顺序，分镜核对页按场景逐条高亮。",
+      "48dp 原生触控纪律：所有按钮、选框、移除热区与底部导航均满足 48 CSS px 最小可点高度，小图标角标采用外扩透明热区避免遮挡缩略图。",
+      "表格等宽数字：进度计数、剩余余额、时长与定价统一使用 tabular-nums，杜绝状态切换时的数字跳动。"
+    ],
+    "rules": [
+      {
+        "name": "The Single-Flame Rule",
+        "body": "朱砂焰橙仅用于“下一步主推动作”与当前选中导航项；非当前主卡片的次级模板操作使用暖杏胶囊，避免多处高亮争夺注意力。",
+        "section": "colors"
+      },
+      {
+        "name": "The Border-First Rule",
+        "body": "信息面板永远有清晰的 1px 暖石边界；绝不使用无边界的大模糊幽灵卡片或硬偏移描边阴影。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do 保持所有可交互控件 min-height: 48px，表单输入框字号 16px，并在 320px 窄屏测试无横向溢出。",
+      "Do 在模板卡与制作台中使用三段式分镜节拍条和明确状态徽章，让店主一眼看懂下一步。",
+      "Do 同步维护亮色（暖瓷）与暗色（暗房）两套语义 Token，确保文本对比度 ≥ 4.5:1。"
+    ],
+    "donts": [
+      "Don't 在 CSS 中写入 env(safe-area-inset-*) 或 viewport-fit=cover 与原生 WindowInsets 冲突。",
+      "Don't 用大尺寸实心白圆遮挡菜品/门店缩略图，或用纯文本换行替代结构化分镜行。",
+      "Don't 在标题上方添加无意义的装饰性 eyebrow/kicker 标签、渐变文字或未经确认的营销数字。"
+    ]
+  }
+}

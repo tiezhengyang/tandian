@@ -1,0 +1,18 @@
+金蜓湾探店模板 · 发布署名
+
+样片及封面画面取自 SETHLUI.com《Inside One Of Singapore’s Most Refined Cantonese Kitchen | Behind The Plate (Turn on CC)》，2026 年 3 月发布，拍摄于新加坡 Jin Ting Wan（金蜓湾）。按作者原发布页所选的 Creative Commons Attribution 4.0 International（CC BY 4.0）使用。
+原视频 https://www.youtube.com/watch?v=yvCR-EqMhng
+许可 https://creativecommons.org/licenses/by/4.0/
+改编选取接待台、临窗餐桌、夹起炒米粉和成菜四个画面，剪为 15 秒竖屏。接待台和餐桌分别作缓推和缓拉，夹菜镜头去除周期重帧，作轻度防抖和慢放，菜品画面定格并截作封面。替换原声，以新旁白和独立餐厅环境录音配音。作者与餐馆名称用于标明画面出处。
+
+环境音为 soloan 的《Restaurant.wav》，录于香港中餐厅，含桌旁人声与餐具声，采用其中 15 秒并调整音量、滤波与淡入淡出。该录音依据 CC0 1.0 Universal 提供。
+录音 https://freesound.org/people/soloan/sounds/82910/
+许可 https://creativecommons.org/publicdomain/zero/1.0/
+
+中文旁白为本项目原创文案，使用已安装的 Windows 中文语音 Microsoft Yaoyao 在本地合成，随后按四镜混音。音轨中的中文句子独立于原片访谈。
+
+独立替换示例 · 咏春园 Spring Court
+示例素材取自 SETHLUI.com《The Oldest Chinese Restaurant in Singapore: Spring Court - Food Stories》，按 CC BY 3.0 Unported 使用。
+原视频 https://www.youtube.com/watch?v=53fPxmc1MBg
+许可 https://creativecommons.org/licenses/by/3.0/
+示例选取门面（302.85 秒）、堂食（164.25 秒）、制作（256.65–259.89 秒，单一连续机位）及菜品（295.60 秒），截帧、竖屏裁切、移除原声并按模板节奏重剪；制作镜头经轻度防抖与慢放，成片中为 5.4 秒。

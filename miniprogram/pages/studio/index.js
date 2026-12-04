@@ -1,5 +1,6 @@
 const api = require('../../lib/api');
 const stages = { QUEUED: '等待生成', VOICE: '正在配音', AVATAR: '正在生成数字人口播', RENDER: '正在合成', REVIEW: '正在审核', READY: '可保存', FAILED: '生成失败' };
+const displayJob = job => ({ ...job, status: job.deliveryHeld ? '暂停交付' : stages[job.state] });
 const steps = ['门店资料', '产品或菜品', 'AI 网红', '口播文案', '生成视频'];
 const guides = [
   { title: '门店环境参考', detail: '拍清门头、店内座位和空间。' },
@@ -40,6 +41,34 @@ Page({
   },
   onHide() { this.visible = false; clearTimeout(this.timer); },
   onUnload() { this.onHide(); },
+  setBenefits(benefits) {
+    const day = benefits.memberActive && new Date(benefits.memberUntil + 8*3600000).toISOString().slice(0,10);
+    this.setData({benefits, benefitsExpiry:day ? ' · 有效至 '+day : ''});
+  },
+  toggleBenefits() {
+    if (this.data.benefitsOpen) return this.setData({benefitsOpen:false,contactInput:'',contactConsent:false});
+    return this.act(async()=>{
+      this.setBenefits(await api.request('/api/account/benefits'));
+      this.setData({benefitsOpen:true});
+    });
+  },
+  inputContact(event) { this.setData({contactInput:event.detail.value}); },
+  consentContact(event) { this.setData({contactConsent:event.detail.value.includes('allow')}); },
+  saveContact(event) {
+    const removing=String(event.currentTarget.dataset.remove)==='1';
+    return this.act(async()=>{
+      const phone=(this.data.contactInput || '').trim();
+      if (!removing && (!/^1[3-9]\d{9}$/.test(phone) || !this.data.contactConsent)) throw new Error('请填写 11 位手机号并确认同意提供。');
+      const changes=removing ? {remove:true} : {phone,consent:true};
+      try {
+        this.setBenefits(await api.request('/api/account/contact','POST',{...changes,contactVersion:this.data.benefits.contactVersion}));
+        this.setData({contactInput:'',contactConsent:false});
+      } catch(error) {
+        if (error.status===409) this.setBenefits(await api.request('/api/account/benefits'));
+        throw error;
+      }
+    });
+  },
   async act(action) {
     if (this.data.busy) return;
     this.setData({ busy: true, message: '' });
@@ -477,7 +506,7 @@ Page({
     this.setData({ screen: 'history', message: '' });
     try {
       const jobs = await api.request('/api/jobs');
-      this.setData({ history: jobs.map(job => ({ ...job, status: stages[job.state] })) });
+      this.setData({ history: jobs.map(displayJob) });
     } catch (error) { this.setData({ message: error.message }); }
   },
   hideBrokenPoster(event) {
@@ -488,31 +517,49 @@ Page({
     if (job) this.openJob(job);
   },
   openJob(job) {
-    this.setData({ screen: 'job', job: { ...job, status: stages[job.state] }, message: '' });
+    this.setData({ screen: 'job', job: displayJob(job), message: '' });
     this.poll(job.id);
   },
   async poll(id) {
     clearTimeout(this.timer);
     if (this.data.screen !== 'job') return;
+    const pollVersion = this.pollVersion = (this.pollVersion || 0) + 1;
     try {
       const job = await api.request('/api/jobs/' + id);
-      if (this.data.screen !== 'job' || this.data.job.id !== id) return;
-      this.setData({ job: { ...job, status: stages[job.state] }, message: '' });
-      if (['READY', 'FAILED'].includes(job.state)) return;
+      if (this.data.screen !== 'job' || this.data.job.id !== id || pollVersion !== this.pollVersion) return;
+      // Keep an actively playing video's src stable while its short-lived signature rotates.
+      const current = this.data.job;
+      if (job.state !== 'READY' || current.state !== 'READY' || Boolean(job.deliveryHeld) !== Boolean(current.deliveryHeld) || !current.videoUrl) {
+        this.setData({ job: displayJob(job), message: '' });
+      } else if (this.data.message) this.setData({ message: '' });
+      if (job.deliveryHeld || job.state === 'READY') {
+        if (this.visible) this.timer = setTimeout(() => this.poll(id), 15000);
+        return;
+      }
+      if (job.state === 'FAILED') return;
     } catch (error) {
-      if (this.data.screen !== 'job' || this.data.job.id !== id) return;
+      if (this.data.screen !== 'job' || this.data.job.id !== id || pollVersion !== this.pollVersion) return;
+      if ([401,403,404].includes(error.status)) {
+        this.setData({ job:{...this.data.job,videoUrl:null,previewUrl:null,posterUrl:null,deliveryHeld:true,status:'不可访问'},message:error.message });
+        return;
+      }
       this.setData({ message: error.message });
     }
     if (this.visible) this.timer = setTimeout(() => this.poll(id), 3000);
   },
   async videoFile(id) {
     const job = await api.request('/api/jobs/' + id);
+    if (job.deliveryHeld) {
+      if (this.data.screen === 'job' && this.data.job?.id === id) this.openJob(job);
+      throw new Error('此视频已暂停交付，请稍后查看。');
+    }
+    if (!job.videoUrl) throw new Error('成片暂不可下载，请稍后查看。');
     const file = await invoke('downloadFile', { url: job.videoUrl });
     if (file.statusCode !== 200 || !file.tempFilePath) throw new Error('下载未完成，请重试。');
     return file.tempFilePath;
   },
   async save(event) {
-    if (this.data.saving || this.data.job.state !== 'READY') return;
+    if (this.data.saving || this.data.job.state !== 'READY' || this.data.job.deliveryHeld) return;
     const edit = event.currentTarget.dataset.edit;
     this.setData({ saving: true, message: '' });
     try {
@@ -529,6 +576,7 @@ Page({
   },
   async onUploadDouyinVideo() {
     if (this.data.screen !== 'job' || this.data.job?.state !== 'READY') throw new Error('请先打开已完成的作品。');
+    if (this.data.job.deliveryHeld) throw new Error('此视频已暂停交付，请稍后查看。');
     try {
       return {
         videoPath: await this.videoFile(this.data.job.id), anchorType: 'none',
