@@ -177,7 +177,7 @@ test('fixed template cuts merchant stills and real process footage at the exact 
     for (const rate of [24, 25, 30]) {
       const jobId = 'phone-' + rate;
       assert.equal(get.get(jobId).state, 'READY', get.get(jobId).error);
-      const pixels = ff(['-i', join(media.jobPath(jobId), 'output.mp4'), '-vf', 'trim=start_frame=72:end_frame=168,setpts=PTS-STARTPTS,scale=64:100',
+      const pixels = ff(['-i', join(media.jobPath(jobId), 'output.mp4'), '-fps_mode', 'passthrough', '-vf', 'trim=start_frame=72:end_frame=168,setpts=PTS-STARTPTS,scale=64:100',
         '-an', '-pix_fmt', 'gray', '-f', 'rawvideo', '-']);
       const area = 64 * 100;
       assert.equal(pixels.length, area * 96);
