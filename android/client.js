@@ -650,9 +650,13 @@
     if (!product || (!noAvatar && !input.avatarId)) throw new Error('请补齐素材及出镜形象。');
     const isPreset = !noAvatar && bundled.avatars.some(item => item.id === input.avatarId);
     const apimart = state.remoteApimart;
-    const videoFen = walletBilling?.videoFen;
-    if (walletBilling && !Number.isSafeInteger(videoFen)) throw new Error('15 秒付费视频暂未开放，不会扣款。');
-    if (videoFen && !window.confirm(`生成 15 秒视频：${yuan(videoFen)} / 条。成功后扣费，失败不扣费。继续生成？`)) throw new Error('已取消生成。');
+    const requested = Number.isInteger(input.duration) && PAID_VIDEO_SECONDS.includes(input.duration) ? input.duration
+      : (input.duration === undefined ? currentPaidSeconds() : null);
+    if (walletBilling && requested == null) throw new Error(`${input.duration} 秒付费视频暂未开放，不会扣款。`);
+    const seconds = requested || 15;
+    const videoFen = walletBilling ? standardVideoQuote(seconds) : null;
+    if (walletBilling && !Number.isSafeInteger(videoFen)) throw new Error(`${seconds} 秒付费视频暂未开放，不会扣款。`);
+    if (videoFen && !window.confirm(`生成 ${seconds} 秒视频：${yuan(videoFen)} / 条。成功后扣费，失败不扣费。继续生成？`)) throw new Error('已取消生成。');
     // Step 5 exclusions: images removed for THIS video stay out of the upload;
     // the originals remain in the local material library.
     const excluded = new Set(Array.isArray(state.draft?.excludedAssets) ? state.draft.excludedAssets : []);
@@ -686,7 +690,7 @@
       storyboard: input.storyboard, aspectRatio: input.aspectRatio, language: input.language, templateId: input.templateId, voice: input.voice, accent: input.accent,
       videoModel: input.videoModel,
       ...(input.avatarMode ? { avatarMode: input.avatarMode } : {}),
-      ...(videoFen ? { walletQuoteFen: videoFen } : {}),
+      ...(videoFen ? { walletQuoteFen: videoFen, duration: seconds } : {}),
       environmentCount: environment.length, productCount: products.length,
       generatedProduct: products.some(id => state.generated?.includes(id)),
       ...(apimart ? { cloudMediaConsent: true } : {}),
@@ -1098,8 +1102,24 @@
   let profileAvatarUrl = '';
   const termsVersion = 'stellar-recharge-v1';
   const yuan = fen => '¥' + (fen / 100).toFixed(2);
+  const PAID_VIDEO_SECONDS = [15, 30, 60];
+  function offeredPaidSeconds() {
+    const prices = walletBilling?.videoPrices;
+    if (prices && typeof prices === 'object') return PAID_VIDEO_SECONDS.filter(seconds => Number.isSafeInteger(prices[seconds]));
+    return Number.isSafeInteger(walletBilling?.videoFen) ? [15] : [];
+  }
+  function currentPaidSeconds() {
+    const seconds = PAID_VIDEO_SECONDS.includes(state.paidSeconds) ? state.paidSeconds : 15;
+    const offered = offeredPaidSeconds();
+    return offered.length && !offered.includes(seconds) ? offered[0] : seconds;
+  }
+  function standardVideoQuote(seconds) {
+    const prices = walletBilling?.videoPrices;
+    if (prices && Number.isSafeInteger(prices[seconds])) return prices[seconds];
+    return seconds === 15 && Number.isSafeInteger(walletBilling?.videoFen) ? walletBilling.videoFen : null;
+  }
   function videoQuote(plan) {
-    return plan ? (plan.duration === 15 ? walletBilling?.presenterVideoFen : null) : walletBilling?.videoFen;
+    return plan ? (plan.duration === 15 ? walletBilling?.presenterVideoFen : null) : standardVideoQuote(currentPaidSeconds());
   }
   function readAccount() {
     try { return JSON.parse(localStorage.getItem(accountKey) || 'null'); }
@@ -1128,12 +1148,37 @@
     const profile = readAccount();
     const loggedIn = serviceConfigured || Boolean(profile?.label);
     const template = bundledTemplates?.find(item => item.id === state.settings?.templateId);
-    const videoFen = videoQuote(template?.presenterRemix || template?.aiRemix);
+    const plan = template?.presenterRemix || template?.aiRemix;
+    const offered = offeredPaidSeconds();
+    const showPicker = !plan && offered.length > 1;
+    const seconds = plan?.duration || currentPaidSeconds();
+    const field = control('paid-duration-field');
+    const select = control('paid-duration');
+    if (field) field.hidden = !showPicker;
+    if (select && showPicker) {
+      for (const option of select.options) {
+        const value = Number(option.value);
+        const fen = walletBilling?.videoPrices?.[value];
+        option.hidden = !offered.includes(value);
+        option.textContent = Number.isSafeInteger(fen) ? `${value} 秒 · ${yuan(fen)}` : `${value} 秒`;
+      }
+      select.value = String(currentPaidSeconds());
+    }
+    const group = control('quick-duration-switch');
+    if (group) {
+      group.hidden = !showPicker;
+      for (const button of group.querySelectorAll('[data-paid-seconds]')) {
+        const value = Number(button.dataset.paidSeconds);
+        button.hidden = !offered.includes(value);
+        button.setAttribute('aria-pressed', String(value === currentPaidSeconds()));
+      }
+    }
+    const videoFen = videoQuote(plan);
     const quoted = Number.isSafeInteger(videoFen);
     const output = control('checkout-price');
     if (output) output.value = quoted ? yuan(videoFen) : !serviceConfigured ? '待开通' : walletBilling ? '暂不可用' : '暂未提供';
     const label = control('checkout-label');
-    if (label) label.textContent = quoted ? '15 秒视频' : '生成费用';
+    if (label) label.textContent = quoted ? `${seconds} 秒视频` : '生成费用';
     const note = control('make-service-note');
     if (note) {
       note.textContent = !serviceConfigured ? (profile?.label ? '当前为本地体验账号，接入出片服务后可提交生成。' : '设备开通出片服务后可提交生成。') :
@@ -1355,6 +1400,24 @@
     document.documentElement.dataset.theme = requestedTheme === 'dark' || requestedTheme === 'light' ? requestedTheme : systemTheme;
     document.body.classList.add('android-client');
     initializeTemplateSearch();
+    const paidSelect = control('paid-duration');
+    if (paidSelect) paidSelect.onchange = () => {
+      const next = Number(paidSelect.value);
+      if (!PAID_VIDEO_SECONDS.includes(next) || state.paidSeconds === next) return;
+      state.paidSeconds = next;
+      store();
+      showService();
+    };
+    const paidGroup = control('quick-duration-switch');
+    if (paidGroup) paidGroup.addEventListener('click', event => {
+      const button = event.target.closest('[data-paid-seconds]');
+      if (!button) return;
+      const next = Number(button.dataset.paidSeconds);
+      if (!PAID_VIDEO_SECONDS.includes(next) || state.paidSeconds === next) return;
+      state.paidSeconds = next;
+      store();
+      showService();
+    });
     showService();
     void loadProfileAvatar();
     const home = document.querySelector('.top .brand');

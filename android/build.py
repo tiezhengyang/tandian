@@ -257,6 +257,10 @@ def android_layout(page):
         '<button type="button" data-quick-ratio="9:16" aria-pressed="true">竖屏 9:16</button>'
         '<button type="button" data-quick-ratio="16:9" aria-pressed="false">横屏 16:9</button></div>'
         '<button type="button" id="quick-price-pill" class="quick-price-pill" hidden></button></div>'
+        '<div id="quick-duration-switch" class="quick-duration-switch" role="group" aria-label="成片时长" hidden>'
+        '<button type="button" data-paid-seconds="15" aria-pressed="true">15 秒</button>'
+        '<button type="button" data-paid-seconds="30" aria-pressed="false">30 秒</button>'
+        '<button type="button" data-paid-seconds="60" aria-pressed="false">60 秒</button></div>'
         '<div id="quick-script-box" class="quick-script-box">'
         '<div class="quick-script-head"><strong>口播文案</strong>'
         '<button type="button" id="quick-rewrite-script" class="quick-ai-copy-btn">AI 一键生成</button></div>'
@@ -357,7 +361,9 @@ def android_layout(page):
     page = page.replace('<h2>出片内容</h2>', '<h2>分镜与口播</h2>', 1)
     page = page.replace('<label>视频模型<select id="video-model"></select></label>',
                         '<label hidden>视频模型<select id="video-model"></select></label>\n'
-                        '          <label>输出画幅<select id="output-ratio"><option value="9:16" selected>竖屏 9:16（默认）</option><option value="16:9">横屏 16:9</option></select></label>')
+                        '          <label>输出画幅<select id="output-ratio"><option value="9:16" selected>竖屏 9:16（默认）</option><option value="16:9">横屏 16:9</option></select></label>\n'
+                        '          <label id="paid-duration-field" hidden>成片时长<select id="paid-duration">'
+                        '<option value="15" selected>15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select></label>')
     page = page.replace('<div class="split checkout-price"><span>本条视频</span><output id="checkout-price" aria-live="polite"></output></div>',
                          '<div class="split checkout-price"><span id="checkout-label">生成费用</span><output id="checkout-price" aria-live="polite">待开通</output></div>\n'
                          '          <p id="make-service-note" class="hint">设备开通出片服务后可提交生成。</p>\n'

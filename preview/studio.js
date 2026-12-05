@@ -1688,11 +1688,14 @@ $('render-form').onsubmit = event => {
       throw new Error(android || activeTemplate ? '请先填写或生成口播文案。' : '请先完成 3 段口播文案。');
     }
     if (android) {
+      const paidField = $('paid-duration-field');
+      const paidChoice = $('paid-duration');
       const job = await json('/jobs', {
         productId: product.id, avatarId, language: $('language').value,
         storyboard: $('studio-storyboard').value.trim(), aspectRatio: $('output-ratio').value,
         templateId: activeTemplate?.id || '', voice: $('voice').value, accent: $('accent').value,
         videoModel: $('video-model').value,
+        ...(paidField && !paidField.hidden && paidChoice ? { duration: Number(paidChoice.value) } : {}),
       });
       openJob(job.id);
       return;
@@ -2614,7 +2617,12 @@ function quickGenerate(button) {
           ...(scopedCopy?.shotDirections?.length ? { shotDirections: scopedCopy.shotDirections } : {}),
         } : {}),
         ...(plan ? { duration: plan.duration, ...(scopedCopy?.storyboard ? { storyboard: scopedCopy.storyboard } : {}) }
-          : { storyboard: activeTemplate?.id ? scopedCopy?.storyboard || '' : $('studio-storyboard').value.trim() }),
+          : { storyboard: activeTemplate?.id ? scopedCopy?.storyboard || '' : $('studio-storyboard').value.trim(),
+              ...(() => {
+                const picked = $('quick-duration-switch') && !$('quick-duration-switch').hidden
+                  ? Number($('quick-duration-switch').querySelector('[aria-pressed="true"]')?.dataset.paidSeconds) : null;
+                return [15, 30, 60].includes(picked) ? { duration: picked } : {};
+              })() }),
         aspectRatio: plan?.aspectRatio || $('output-ratio').value,
         templateId: activeTemplate?.id || '', voice: $('voice').value, accent: $('accent').value,
         videoModel: $('video-model').value,

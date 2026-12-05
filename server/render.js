@@ -8,6 +8,7 @@ const { assetUrl } = require('./auth');
 const providers = require('./providers');
 const { findTemplate } = require('./templates');
 const { reelPrompt } = require('./apimart');
+const { videoSegments } = require('./wallet-usage');
 const { photoMotionFilter } = require('./template-photo-motion');
 const { inspectTemplateClip } = require('./template-process');
 
@@ -356,6 +357,48 @@ function generatedMetadata(id) {
   } });
 }
 
+function paidClipSegments(data) {
+  if (!Number.isInteger(data.paidDuration)) return null;
+  try {
+    const parts = videoSegments(data.paidDuration);
+    return parts.length > 1 ? parts : null;
+  } catch { return null; }
+}
+
+function paidSegmentPrompt(data, noAvatar, index, count, seconds) {
+  return reelPrompt({ ...data, noAvatar }) +
+    `\nThis is part ${index + 1} of ${count}. Keep this part to ${seconds} seconds and continue the story in order. Do not repeat the other parts.`;
+}
+
+async function uploadApimartReferences(api, cwd, sources) {
+  const urls = [];
+  for (const source of sources) {
+    await ff(['-i', source, '-frames:v', '1', '-map_metadata', '-1', '-vf',
+      'scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2',
+      '-q:v', '3', 'apimart-reference.jpg'], cwd);
+    urls.push(await api.upload(join(cwd, 'apimart-reference.jpg')));
+    await rm(join(cwd, 'apimart-reference.jpg'), { force: true });
+  }
+  return urls;
+}
+
+async function submitPaidSegments(job, data, api, urls, segments, noAvatar) {
+  const tasks = Array.isArray(data.segmentTasks) ? data.segmentTasks.slice() : [];
+  const persist = db.prepare('UPDATE jobs SET input=?, provider_id=? WHERE id=?');
+  for (let index = tasks.length; index < segments.length; index += 1) {
+    // Hold each ambiguous paid POST. A crash before the id is stored fails the job instead of buying the clip again.
+    db.prepare("UPDATE jobs SET provider_id='submitting' WHERE id=?").run(job.id);
+    job.provider_id = 'submitting';
+    const id = await api.submit(urls, paidSegmentPrompt(data, noAvatar, index, segments.length, segments[index]), data.aspectRatio, segments[index]);
+    tasks.push(id);
+    data.segmentTasks = tasks;
+    const providerId = 'apimart:' + tasks.join(',');
+    persist.run(JSON.stringify(data), providerId, job.id);
+    job.provider_id = providerId;
+  }
+  return tasks;
+}
+
 async function renderApimart(job, data, cwd) {
   const api = config.apimart;
   if (!api) throw new Error('APIMart 出片服务未启用。');
@@ -405,15 +448,47 @@ async function renderApimart(job, data, cwd) {
       urls.push(await api.upload(join(cwd, 'apimart-reference.jpg')));
       await rm(join(cwd, 'apimart-reference.jpg'), { force: true });
     }
-    // Hold the ambiguous paid POST: do not buy another video after a crash or network timeout.
-    db.prepare("UPDATE jobs SET provider_id='submitting' WHERE id=?").run(job.id);
-    const id = await api.submit(urls, reelPrompt({ ...data, noAvatar }), data.aspectRatio, duration);
-    job.provider_id = providerPrefix + id;
-    db.prepare('UPDATE jobs SET provider_id=? WHERE id=?').run(job.provider_id, job.id);
+    const segments = paidClipSegments(data);
+    if (segments) {
+      await submitPaidSegments(job, data, api, urls, segments, noAvatar);
+    } else {
+      // Hold the ambiguous paid POST: do not buy another video after a crash or network timeout.
+      db.prepare("UPDATE jobs SET provider_id='submitting' WHERE id=?").run(job.id);
+      const id = await api.submit(urls, reelPrompt({ ...data, noAvatar }), data.aspectRatio, duration);
+      job.provider_id = providerPrefix + id;
+      db.prepare('UPDATE jobs SET provider_id=? WHERE id=?').run(job.provider_id, job.id);
+    }
+  } else if (paidClipSegments(data)) {
+    const segments = paidClipSegments(data);
+    const tasks = data.segmentTasks;
+    if (job.provider_id === 'submitting' || !Array.isArray(tasks) || tasks.length > segments.length) {
+      throw new Error('云端提交结果未知，请先核对供应商任务和账单。');
+    }
+    if (tasks.length < segments.length) {
+      const refSources = [...(portrait ? [portrait] : []), assetsPath(data.environment[0]), assetsPath(data.productPhotos[0])];
+      await submitPaidSegments(job, data, api, await uploadApimartReferences(api, cwd, refSources), segments, noAvatar);
+    }
   }
   const input = join(cwd, 'apimart-source.mp4');
   try {
-    await api.download(await api.wait(job.provider_id.slice(providerPrefix.length)), input);
+    const segments = paidClipSegments(data);
+    if (segments) {
+      const tasks = data.segmentTasks;
+      if (!Array.isArray(tasks) || tasks.length !== segments.length) throw new Error('云端提交结果未知，请先核对供应商任务和账单。');
+      const files = tasks.map((_, index) => `apimart-seg-${index}.mp4`);
+      try {
+        for (let index = 0; index < tasks.length; index += 1) {
+          await api.download(await api.wait(tasks[index]), join(cwd, files[index]));
+        }
+        const filter = files.map((_, index) => `[${index}:v:0][${index}:a:0]`).join('') + `concat=n=${files.length}:v=1:a=1[v][a]`;
+        await ff([...files.flatMap(file => ['-i', file]), '-filter_complex_threads', '1', '-filter_complex', filter,
+          '-map', '[v]', '-map', '[a]', ...videoCodec, '-c:a', 'aac', 'apimart-source.mp4'], cwd);
+      } finally {
+        await Promise.all(files.map(file => rm(join(cwd, file), { force: true })));
+      }
+    } else {
+      await api.download(await api.wait(job.provider_id.slice(providerPrefix.length)), input);
+    }
     setState(job.id, 'RENDER');
     await writeFile(join(cwd, 'apimart-label.ass'), captionsHeader(data.aspectRatio) +
       'Dialogue: 1,0:00:00.00,0:00:03.00,Mark,,0,0,0,,AI 生成\n');
