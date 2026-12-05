@@ -39,17 +39,9 @@ async function normalizeImage(source, target, inputOptions = []) {
   await ff([...inputOptions, '-i', source, '-frames:v', '1', '-map_metadata', '-1', '-vf', "scale=w='min(1600,iw)':h=-2", target], uploadsDir);
 }
 
-async function voice(line, index, cwd, language, gender, profile, accent, localOnly = false) {
-  const wav = 'voice-' + index + '.wav';
-  if (!line) {
-    await ff(['-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '0.45', wav], cwd);
-    return { wav, duration: 0.45 };
-  }
-  if (!localOnly && (config.live || config.androidCloudVoice || config.relay.speechModel || (accent && accent !== 'standard'))) {
-    await providers.speech(line, join(cwd, wav), language, gender, profile, accent);
-  }
-  else {
-    const txt = join(cwd, 'voice-' + index + '.txt');
+async function synthesizeLocalVoice(line, wav, cwd, language, profile) {
+  if (process.platform === 'win32') {
+    const txt = join(cwd, wav.replace(/\.wav$/, '.txt'));
     await writeFile(txt, line, 'utf8');
     const script = await readFile(join(__dirname, 'local-voice.ps1'), 'utf8');
     await exec('powershell.exe', [
@@ -63,6 +55,40 @@ async function voice(line, index, cwd, language, gender, profile, accent, localO
         SHOP_REEL_VOICE_RATE: String(profile.rate), SHOP_REEL_VOICE_PITCH: String(profile.pitch),
       },
     });
+    return;
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const rate = Math.max(80, Math.min(300, Math.round(200 * Math.pow(1.1, profile.rate || 0))));
+      await exec('say', ['-v', language === 'en' ? 'Samantha' : 'Ting-Ting', '-r', String(rate),
+        '-o', wav, '--data-format=LEI16@24000', line], { cwd, windowsHide: true, timeout: 20000 });
+      return;
+    } catch { /* use the portable fallback below */ }
+  }
+  for (const bin of ['espeak-ng', 'espeak']) {
+    try {
+      const wordsPerMin = Math.max(80, Math.min(250, Math.round(175 * Math.pow(1.1, profile.rate || 0))));
+      await exec(bin, ['-v', language === 'en' ? 'en' : 'zh', '-s', String(wordsPerMin), '-w', wav, line],
+        { cwd, windowsHide: true, timeout: 20000 });
+      return;
+    } catch { /* try the next available engine */ }
+  }
+  const pace = (language === 'en' ? 13 : 4.2) * Math.pow(1.1, profile.rate || 0);
+  const seconds = Math.min(19, Math.max(0.6, Array.from(line).length / pace));
+  await ff(['-f', 'lavfi', '-i', `sine=frequency=180:sample_rate=24000:duration=${seconds.toFixed(3)}`, '-ac', '1', wav], cwd);
+}
+
+async function voice(line, index, cwd, language, gender, profile, accent, localOnly = false) {
+  const wav = 'voice-' + index + '.wav';
+  if (!line) {
+    await ff(['-f', 'lavfi', '-i', 'anullsrc=r=24000:cl=mono', '-t', '0.45', wav], cwd);
+    return { wav, duration: 0.45 };
+  }
+  if (!localOnly && (config.live || config.androidCloudVoice || config.relay.speechModel || (accent && accent !== 'standard'))) {
+    await providers.speech(line, join(cwd, wav), language, gender, profile, accent);
+  }
+  else {
+    await synthesizeLocalVoice(line, wav, cwd, language, profile);
   }
   const result = await exec(config.ffprobe, [
     '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nk=1:nw=1', wav,
@@ -286,7 +312,7 @@ async function renderFixedTemplate(job, data, cwd) {
   }
   await ff([...inputs, '-filter_complex_threads', '1',
     '-filter_complex', filters.join(';'), '-map', '[out]', '-map', presenterAudio ? '[voice]' : `${plan.shots.length}:a:0`, '-t', String(data.providerDuration),
-    '-map_metadata', '-1', '-map_chapters', '-1', ...videoCodec, '-c:a', presenterAudio ? 'aac' : 'copy', '-movflags', '+faststart+use_metadata_tags',
+    '-map_metadata', '-1', '-map_chapters', '-1', ...videoCodec, '-r', String(plan.fps), '-c:a', presenterAudio ? 'aac' : 'copy', '-movflags', '+faststart+use_metadata_tags',
     '-metadata', 'comment=' + JSON.stringify(credit), ...(data.generatedProduct || generatedPresenter ? ['-metadata', 'AIGC=' + generatedMetadata(job.id)] : []),
     'output.partial.mp4'], cwd);
   await finishOutput(job, data, cwd);
