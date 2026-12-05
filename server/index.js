@@ -539,9 +539,23 @@ if (config.android || config.mode === 'preview') {
       }
       const split = environmentCount + productCount;
       const metered = alipay?.billing(req.owner) === true;
-      const duration = fixed?.duration ?? template?.duration ?? config.apimart?.duration ?? 8;
-      if (metered && (!config.apimart || duration !== PAID_VIDEO_SECONDS)) return problem(res, 503, `${PAID_VIDEO_SECONDS} 秒付费视频暂未开放，不会扣款。`);
-      if (metered && manifest.walletQuoteFen !== RATES.video) return problem(res, 409, '请确认本条视频的价格再提交。');
+      const catalogSeconds = fixed?.duration ?? template?.duration ?? null;
+      let duration;
+      let paidSeconds = null;
+      if (metered && catalogSeconds === null) {
+        const requested = manifest.duration === undefined ? PAID_VIDEO_SECONDS : manifest.duration;
+        if (!config.apimart || !Number.isInteger(requested) || !Object.hasOwn(VIDEO_FEN, requested)) {
+          const label = Number.isInteger(requested) ? requested : PAID_VIDEO_SECONDS;
+          return problem(res, 503, `${label} 秒付费视频暂未开放，不会扣款。`);
+        }
+        paidSeconds = requested;
+        duration = requested;
+      } else {
+        duration = catalogSeconds ?? config.apimart?.duration ?? 8;
+        if (metered && (!config.apimart || duration !== PAID_VIDEO_SECONDS)) return problem(res, 503, `${PAID_VIDEO_SECONDS} 秒付费视频暂未开放，不会扣款。`);
+        if (metered) paidSeconds = PAID_VIDEO_SECONDS;
+      }
+      if (metered && manifest.walletQuoteFen !== VIDEO_FEN[paidSeconds]) return problem(res, 409, '请确认本条视频的价格再提交。');
       const editedStoryboard = modern && !fixed ? (useTemplateCopy ? storyboardVisuals(storyboard) : storyboard.trim()) : '';
       if (templateCopy || editedStoryboard || cleanVisualCue || cleanShotDirections.length) {
         await providers.moderate('text', { text: [templateCopy, editedStoryboard, cleanVisualCue, ...cleanShotDirections].filter(Boolean).join('\n') });
@@ -567,7 +581,7 @@ if (config.android || config.mode === 'preview') {
         ...(editedStoryboard ? { storyboard: editedStoryboard } : {}),
         ...(config.apimart ? { provider: 'apimart', providerModel: config.apimart.model,
           providerDuration: duration, cloudMediaConsent: true } : {}),
-        ...(metered ? { paidDuration: PAID_VIDEO_SECONDS } : {}),
+        ...(metered ? { paidDuration: paidSeconds } : {}),
         language, voice, accent, templateId, videoModel, generatedProduct: generatedProduct === true,
         avatarMode: noAvatar ? 'none' : avatarMode || 'auto',
         environment: normalized.slice(0, environmentCount),

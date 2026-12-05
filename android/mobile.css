@@ -1371,6 +1371,27 @@ html[data-theme="dark"] .android-client .has-liquid > .liquid-seg-indicator {
   background: var(--tint);
   color: var(--deep);
 }
+.android-client .quick-duration-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.android-client .quick-duration-switch[hidden] { display: none; }
+.android-client .quick-duration-switch button {
+  min-height: 36px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 650;
+}
+.android-client .quick-duration-switch button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--deep);
+  border-color: transparent;
+}
+.android-client #paid-duration-field[hidden] { display: none; }
 .android-client .quick-script-box {
   display: grid;
   gap: 8px;

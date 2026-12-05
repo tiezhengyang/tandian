@@ -391,6 +391,36 @@ test('presenter preview uses selected photos and facts, retries with the origina
   assert.ok(!manifests[2].address && !manifests[2].intro);
 });
 
+test('paid checkout quotes 15, 30 and 60 second videos from videoPrices', async () => {
+  const confirms = [];
+  const manifests = [];
+  const prices = { 15: 990, 30: 1990, 60: 3990 };
+  const client = await loadClient({
+    environment: ['env-1'], productPhotos: ['prod-1'],
+    files: { 'env-1': new File([jpegOf('env-1')], 'env-1.jpg'), 'prod-1': new File([jpegOf('prod-1')], 'prod-1.jpg') },
+    confirm(text) { confirms.push(text); return true; },
+    mockImages: async (url, options) => {
+      if (url.endsWith('/android/capabilities')) return Response.json({ apimartVideo: true, walletBilling: { imageFen: 100, videoFen: 990, videoPrices: prices, presenterVideoFen: 990 } });
+      manifests.push(JSON.parse(options.body.get('manifest')));
+      return Response.json({ id: 'paid-' + manifests.length });
+    },
+  });
+  const base = { ...INPUT, avatarMode: 'none', avatarId: '' };
+  for (const [seconds, fen] of Object.entries(prices)) {
+    await submit(client, { ...base, duration: Number(seconds), storyboard: `开场｜口播「时长${seconds}秒。」` });
+    assert.equal(manifests.at(-1).duration, Number(seconds));
+    assert.equal(manifests.at(-1).walletQuoteFen, fen);
+  }
+  await submit(client, { ...base, storyboard: '开场｜口播「默认十五秒。」' });
+  assert.equal(manifests.at(-1).duration, 15);
+  assert.equal(manifests.at(-1).walletQuoteFen, 990);
+  assert.ok(confirms.some(text => text.includes('生成 15 秒视频：¥9.90')));
+  assert.ok(confirms.some(text => text.includes('生成 30 秒视频：¥19.90')));
+  assert.ok(confirms.some(text => text.includes('生成 60 秒视频：¥39.90')));
+  await assert.rejects(submit(client, { ...base, duration: 45, storyboard: '开场｜口播「不支持的时长。」' }), /45 秒付费视频暂未开放/);
+  assert.equal(manifests.length, 4);
+});
+
 test('presenter cloud submissions require service, current consent and the presenter-specific quote', async () => {
   const calls=[],confirmations=[]; let cloud=false, allow=false;
   const client = await loadClient({ ...presenterPhotos,
@@ -413,7 +443,12 @@ test('presenter cloud submissions require service, current consent and the prese
   assert.ok(confirmations.some(text => text.includes('9.90')));
   assert.ok(confirmations.some(text => text.includes('APIMart')));
   assert.deepEqual([manifest.cloudMediaConsent,manifest.portraitConsent,manifest.walletQuoteFen],[true,true,990]);
+  assert.equal(manifest.duration, undefined);
   assert.deepEqual(await Promise.all(calls[0].form.getAll('image').map(idOf)),['env-b','dish-b','portrait']);
+  await submit(client,{...presenterInput,avatarId:'portrait',portraitConsent:true,duration:60,presenterCopy:'再看一分钟也不会改成六十秒。'});
+  const longer = JSON.parse(calls[1].form.get('manifest'));
+  assert.equal(longer.walletQuoteFen, 990);
+  assert.equal(longer.duration, undefined);
 });
 
 test('each bundled template uses its current selection, never a demo movie, including empty-copy requests', async () => {

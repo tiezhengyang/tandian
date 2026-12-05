@@ -33,3 +33,21 @@ test('wallet reserves available funds, bills READY once, and releases FAILED', (
     assert.deepEqual(RATES, { image:100, video:990 });
   } finally { db.close(); }
 });
+
+test('paid video reservations use the existing 15, 30 and 60 second prices', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE alipay_credits(owner TEXT, amount_fen INTEGER);
+      CREATE TABLE image_requests(id TEXT PRIMARY KEY, owner TEXT, state TEXT);
+      CREATE TABLE jobs(id TEXT PRIMARY KEY, owner TEXT, state TEXT);
+      INSERT INTO alipay_credits VALUES ('alice', 10000);`);
+    const usage = createUsage(db);
+    db.exec('BEGIN IMMEDIATE');
+    for (const [seconds, fen] of [[15, 990], [30, 1990], [60, 3990]]) {
+      assert.equal(usage.reserve({ owner: 'alice', kind: 'video', request: 'video-' + seconds, id: 'job-' + seconds, fingerprint: 'fp', duration: seconds }), true);
+    }
+    db.exec('COMMIT');
+    assert.deepEqual(usage.balance('alice'), { balanceFen: 3030, heldFen: 6970, spentFen: 0 });
+    assert.throws(() => usage.reserve({ owner: 'alice', kind: 'video', request: 'video-45', id: 'job-45', fingerprint: 'fp', duration: 45 }), /rate/);
+  } finally { db.close(); }
+});
