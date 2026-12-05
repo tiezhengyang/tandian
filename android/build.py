@@ -15,9 +15,17 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = Path(os.environ.get("STELLAR_ANDROID_TOOLS", Path(os.environ["LOCALAPPDATA"]) / "StellarGenAndroid"))
 SOURCE = ROOT / "android"
 ORIGIN = "https://appassets.androidplatform.net"
+
+
+def android_tools():
+    # Pack-time only. Import must not read LOCALAPPDATA, so Linux can prepare assets.
+    if "STELLAR_ANDROID_TOOLS" in os.environ:
+        return Path(os.environ["STELLAR_ANDROID_TOOLS"])
+    if "LOCALAPPDATA" not in os.environ:
+        raise SystemExit("Set LOCALAPPDATA or STELLAR_ANDROID_TOOLS to the Windows JDK and Android SDK (StellarGenAndroid)")
+    return Path(os.environ["LOCALAPPDATA"]) / "StellarGenAndroid"
 
 
 def run(*args, capture=False):
@@ -427,7 +435,7 @@ def prepare_assets(work):
 
 
 def signing(java_bin):
-    folder = TOOLS / "signing"
+    folder = android_tools() / "signing"
     folder.mkdir(parents=True, exist_ok=True)
     key = folder / "stellar-gen-release.p12"
     password = folder / "keystore-password"
@@ -445,15 +453,16 @@ def signing(java_bin):
 
 
 def build():
-    java_bin = find_file(TOOLS / "jdk", "*/bin/javac.exe").parent
-    sdk = TOOLS / "sdk"
+    tools = android_tools()
+    java_bin = find_file(tools / "jdk", "*/bin/javac.exe").parent
+    sdk = tools / "sdk"
     android_jar = find_file(sdk, "android-35/android.jar")
     build_tools = find_file(sdk, "*/aapt2.exe").parent
     manifest = SOURCE / "AndroidManifest.xml"
     version = ET.parse(manifest).getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"]
     target = ROOT / "dist" / f"stellar-gen-android-v{version}.apk"
     target.parent.mkdir(exist_ok=True)
-    alipay = Path(os.environ.get("STELLAR_ALIPAY_AAR", TOOLS / "dependencies/alipaysdk-android-15.8.42.aar"))
+    alipay = Path(os.environ.get("STELLAR_ALIPAY_AAR", tools / "dependencies/alipaysdk-android-15.8.42.aar"))
     if not alipay.is_file() or hashlib.sha256(alipay.read_bytes()).hexdigest() != "a6c301708b59a3a7cda843cf02e7b3b0b44afd96819f0a18890322e9868abf28":
         raise SystemExit("Set STELLAR_ALIPAY_AAR to the verified alipaysdk-android-15.8.42.aar from Maven Central")
     with tempfile.TemporaryDirectory(prefix="stellar-apk-") as temp:
