@@ -214,3 +214,7 @@ footer{margin-top:20px;font-size:12px}
   .template-info{padding:8px}
   .template-info h2{font-size:15px}
 }
+.work-card-meta{display:block;font-size:12px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.work-card-meta.is-error{color:#b91c1c}
+.tutorial-guide-card{display:grid;gap:8px;padding:12px;background:#faf7f4;border-radius:10px;line-height:1.55}
+.tutorial-guide-card p{margin:0}

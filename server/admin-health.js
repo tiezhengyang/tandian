@@ -27,17 +27,29 @@ function createOperationsHealth(db, clock = Date.now) {
   const payment = paymentEntries && db.prepare(`SELECT id,hasOrder,reason,count(*) OVER () AS total FROM (${paymentEntries})
     WHERE reason IS NOT NULL ORDER BY observed DESC,id LIMIT 3`);
   // Soft-deleted work retains its billing record and is still a valid target.
-  const usageEntries = table.get('wallet_usage') && `SELECT u.target_id AS id,u.kind,u.owner,u.amount_fen AS amountFen,
+  const hasWalletUsage = Boolean(table.get('wallet_usage'));
+  const hasPointsUsage = Boolean(table.get('points_usage'));
+  const usageParts = [];
+  if (hasWalletUsage) {
+    usageParts.push(`SELECT u.target_id AS id,u.kind,u.owner,u.amount_fen AS amountFen,NULL AS pointsCost,
     CASE WHEN (u.kind='video' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=u.target_id AND j.owner=u.owner)) OR
       (u.kind='image' AND NOT EXISTS (SELECT 1 FROM image_requests i WHERE i.id=u.target_id AND i.owner=u.owner))
-      THEN 'unmatchedUsage' END AS reason FROM wallet_usage u`;
+      THEN 'unmatchedUsage' END AS reason FROM wallet_usage u`);
+  }
+  if (hasPointsUsage) {
+    usageParts.push(`SELECT u.target_id AS id,u.kind,u.owner,NULL AS amountFen,u.points AS pointsCost,
+    CASE WHEN (u.kind='video' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=u.target_id AND j.owner=u.owner)) OR
+      (u.kind='image' AND NOT EXISTS (SELECT 1 FROM image_requests i WHERE i.id=u.target_id AND i.owner=u.owner))
+      THEN 'unmatchedUsage' END AS reason FROM points_usage u`);
+  }
+  const usageEntries = usageParts.length ? usageParts.join(' UNION ALL ') : null;
   const usage = usageEntries && db.prepare(`SELECT id AS targetId,kind,owner,count(*) OVER () AS total
     FROM (${usageEntries}) WHERE reason IS NOT NULL ORDER BY id LIMIT 3`);
   const entries = [];
   if (paymentEntries) entries.push(`SELECT 'payment:'||id AS id,id AS reference,'payment' AS kind,reason,owner,amountFen,
-    creditOwner,creditAmountFen,tradeNo,credited,observed,status,hasOrder,NULL AS usageKind FROM (${paymentEntries})`);
+    NULL AS pointsCost,creditOwner,creditAmountFen,tradeNo,credited,observed,status,hasOrder,NULL AS usageKind FROM (${paymentEntries})`);
   if (usageEntries) entries.push(`SELECT 'usage:'||id AS id,id AS reference,'usage' AS kind,reason,owner,amountFen,
-    NULL AS creditOwner,NULL AS creditAmountFen,NULL AS tradeNo,NULL AS credited,NULL AS observed,
+    pointsCost,NULL AS creditOwner,NULL AS creditAmountFen,NULL AS tradeNo,NULL AS credited,NULL AS observed,
     NULL AS status,0 AS hasOrder,kind AS usageKind FROM (${usageEntries})`);
   function snapshot(range) {
     const { start, end } = range || periodWindow('7d', clock());

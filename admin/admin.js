@@ -9,7 +9,7 @@ let noticeTimer;
 let pendingRead;
 const drafts=new Map();
 const sections = [
-  ['业务运营',['overview','jobs','merchants','users']],
+  ['业务运营',['overview','jobs','merchants','users','feedback']],
   ['订单与账务',['orders','reconciliation']],
   ['系统管理',['controls','providers','staff','audit']],
 ];
@@ -117,7 +117,7 @@ function getRoute() {
     try { id=decodeURIComponent(encoded); } catch { id=encoded; }
   }
   const params={};
-  for (const key of ['q','status','caseStatus','page','delivery','scope','issue','kind']) if (query.get(key)) params[key]=query.get(key);
+  for (const key of ['q','status','caseStatus','category','page','delivery','scope','issue','kind']) if (query.get(key)) params[key]=query.get(key);
   if (['overview','jobs','orders','reconciliation'].includes(section)) {
     for (const key of ['period','date']) if (query.has(key)) params[key]=query.get(key);
     if (section==='overview' && !query.has('period')) params.period='all';
@@ -162,7 +162,7 @@ function restoreDrafts(container=content) {
 }
 async function renderDetail(section,params,result) {
   const canWrite=session.administrator.role==='admin';
-  content.innerHTML=detail(section,params,result);
+  content.innerHTML=detail(section,params,result,canWrite);
   restoreDrafts();
   const panel=content.querySelector('#delivery');
   if (!panel) return;
@@ -203,7 +203,7 @@ async function load() {
     if (current!==revision) return;
     if (section==='overview') content.innerHTML=overview(result);
     else if (section==='controls') {content.innerHTML=controls(result,session.administrator.role==='admin');restoreDrafts();}
-    else if (['users','providers','staff'].includes(section)) {
+    else if (['users','feedback','providers','staff'].includes(section)) {
       const renderer=section==='users'?(await import('./users.js')).renderUsers:(await import('./management-pages.js')).renderManagement;
       if (current!==revision) return;
       await renderer({section,id,params,data:result,content,api,session,notify,reload:load,signal});
@@ -298,7 +298,7 @@ function requestId() {
 }
 content.addEventListener('submit',async event=>{
   const form=event.target;
-  if (!form.matches('#filters,#case-form,#control-delivery,.service-form[data-key]')) return;
+  if (!form.matches('#filters,#case-form,#control-delivery,#job-force-fail-form,.service-form[data-key]')) return;
   const {section,id,params}=getRoute(), data=new FormData(form);
   event.preventDefault();
   if (form.id==='filters') {
@@ -348,6 +348,17 @@ content.addEventListener('submit',async event=>{
       if (revision!==startRevision) return;
       await load();
       notify('成片交付状态已更新');
+    } else if (form.id==='job-force-fail-form') {
+      const intent = `${id}:${reason}`;
+      if (form.dataset.intent !== intent) {
+        form.dataset.intent = intent;
+        form.dataset.requestId = requestId();
+      }
+      await api('jobs/'+encodeURIComponent(id)+'/fail',{method:'POST',body:{reason,requestId:form.dataset.requestId}});
+      drafts.delete(savedKey);
+      if (revision!==startRevision) return;
+      await load();
+      notify('已终止任务并释放预占额度');
     } else if (form.classList.contains('service-form')) {
       const key=form.dataset.key;
       const result=await api('controls/'+key,{method:'PUT',body:{enabled:form.dataset.enabled==='true',version:Number(form.dataset.version),reason}});

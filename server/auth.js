@@ -44,6 +44,10 @@ function ownerForOpenId(openId) {
   return createHmac('sha256', config.secret).update('douyin:' + openId).digest('hex');
 }
 
+function ownerForPhone(phone) {
+  return createHmac('sha256', config.secret).update('phone:' + phone).digest('hex');
+}
+
 function androidLogin(code, installation) {
   if (typeof code !== 'string' || code.length > 512 || typeof installation !== 'string' ||
       !installationId.test(installation)) return null;
@@ -57,4 +61,4 @@ function assetUrl(job, name, scope = 'media') {
   return config.base + '/media/' + job + '/' + name + '?token=' + sign(scope, job + '/' + name, 1200);
 }
 
-module.exports = { sign, verify, login, androidLogin, assetUrl, ownerForOpenId };
+module.exports = { sign, verify, login, androidLogin, assetUrl, ownerForOpenId, ownerForPhone };

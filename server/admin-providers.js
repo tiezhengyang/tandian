@@ -68,6 +68,7 @@ function createAdminProviders({ db, transaction, config, recordAudit, requireAdm
     const row = active.get();
     const stored = JSON.parse(row.stored_keys);
     const keys = { apimart: stored.includes('apimart') ? 'stored' : process.env.APIMART_API_KEY ? 'deployment' : 'empty' };
+    const rt = config.providerRuntime;
     return {
       version: row.version, video: row.video, creative: row.creative, keys, videoOptions, creativeOptions: videoOptions,
       generationPaused: !paused.get().enabled, activeJobs: pending.get().count, history: recent.all(),
@@ -75,11 +76,11 @@ function createAdminProviders({ db, transaction, config, recordAudit, requireAdm
         apimart: ['magi-2', 'deepseek-v4.1-flash', 'gpt-image-2.6-flare'],
       },
       deployment: {
-        video: config.defaultRuntime.apimart?.model || '部署合成流程',
-        text: config.defaultRuntime.apimartCreative ? 'deepseek-v4.1-flash' : config.defaultRuntime.creativeRelay.chatModel ||
-          (config.defaultRuntime.dashKey ? process.env.SCRIPT_MODEL || 'qwen-plus' : '本地文案'),
-        image: config.defaultRuntime.apimartCreative ? 'gpt-image-2.6-flare' : config.defaultRuntime.creativeRelay.imageModel ||
-          (config.defaultRuntime.dashKey ? 'wan2.6-t2i' : '未配置'),
+        video: rt.apimart?.model || '部署合成流程',
+        text: rt.apimartCreative ? 'deepseek-v4.1-flash' : rt.creativeRelay.chatModel ||
+          (rt.dashKey ? process.env.SCRIPT_MODEL || 'qwen-plus' : '本地文案'),
+        image: rt.apimartCreative ? 'gpt-image-2.6-flare' : rt.creativeRelay.imageModel ||
+          (rt.dashKey ? 'wan2.6-t2i' : '未配置'),
       },
     };
   }

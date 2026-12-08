@@ -200,7 +200,8 @@ const SIM_TOUCH_JS = `
   const syncFullscreenBar = () => {
     try {
       const dlg = document.getElementById('template-dialog');
-      const active = Boolean(dlg?.open && dlg.classList.contains('is-fullscreen'));
+      const lb = document.getElementById('android-image-lightbox');
+      const active = Boolean((dlg?.open && dlg.classList.contains('is-fullscreen')) || lb?.open);
       window.parent?.postMessage({ type: 'stellar-sim-dark-fullscreen', active }, '*');
     } catch {}
   };
@@ -215,10 +216,10 @@ const SIM_TOUCH_JS = `
   };
   const attachFsObserver = () => {
     const dlg = document.getElementById('template-dialog');
-    if (dlg) {
-      fsObserver.observe(dlg, { attributes: true, attributeFilter: ['open', 'class'] });
-      syncFullscreenBar();
-    }
+    if (dlg) fsObserver.observe(dlg, { attributes: true, attributeFilter: ['open', 'class'] });
+    const lb = document.getElementById('android-image-lightbox');
+    if (lb) fsObserver.observe(lb, { attributes: true, attributeFilter: ['open'] });
+    syncFullscreenBar();
     const vid = document.getElementById('template-preview');
     if (vid && !vid.dataset.simHooked) {
       vid.dataset.simHooked = '1';
@@ -567,6 +568,7 @@ const SIM_HTML = `<!doctype html>
 
       <p id="dev-status" class="dev-status" role="status"></p>
       <a class="dev-raw-link" href="/?theme=light" target="_blank" rel="noopener">新标签裸屏打开 /?theme=light ›</a>
+      <a class="dev-raw-link" href="/admin" target="_blank" rel="noopener">打开运营管理后台 /admin ›</a>
     </aside>
   </main>
 
@@ -703,16 +705,20 @@ const SIM_HTML = `<!doctype html>
     document.getElementById('btn-reset-state').onclick = () => {
       try {
         frame.contentWindow?.localStorage?.clear();
+        for (const name of ['stellar-materials', 'stellar-fixed-remix', 'stellar-studio-assets']) {
+          frame.contentWindow?.indexedDB?.deleteDatabase(name);
+        }
       } catch {}
       frame.src = '/?theme=' + currentTheme + '&sim=1&t=' + Date.now();
-      setStatus('已清空本地账号与缓存，恢复首次进入状态');
+      setStatus('已清空本地账号与素材缓存，恢复首次进入状态');
     };
 
     document.getElementById('btn-sim-back').onclick = () => {
       const win = frame.contentWindow;
       if (win) {
-        win.dispatchEvent(new PopStateEvent('popstate'));
-        setStatus('已触发一次返回键事件');
+        const handled = typeof win.StellarAndroid?.back === 'function' ? win.StellarAndroid.back() : false;
+        if (!handled) win.dispatchEvent(new PopStateEvent('popstate'));
+        setStatus(handled ? '已由应用处理返回操作' : '已到达首页顶层（无上一页）');
       }
     };
   </script>
@@ -765,6 +771,8 @@ if (USE_CLOUD_APIMART) {
     APIMART_VIDEO_SECONDS: '15',
     ALIPAY_ENABLED: '0',
     ANDROID_WALLET_BILLING: '0',
+    ALLOW_SANDBOX_COMMERCE: '1',
+    ALLOW_DEV_SMS: '1',
     DATA_DIR: join(ROOT, '.runtime', 'phone-works-' + PORT),
   });
 } else {
@@ -849,7 +857,10 @@ const server = createServer(async (req, res) => {
     if (u.pathname === '/api/session' && req.method === 'POST' && USE_CLOUD_APIMART) {
       return forwardSessionLogin(req, res);
     }
-    if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/media/')) {
+    if (u.pathname === '/api/auth/sms/verify' && req.method === 'POST' && USE_CLOUD_APIMART) {
+      return rewriteOriginJson(req, res, data => (data?.token ? { ...data, simBridge: true } : data));
+    }
+    if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/media/') || u.pathname.startsWith('/studio-image/')) {
       return rewriteOriginJson(req, res);
     }
     if (u.pathname === '/__dev/sample-16x9.mp4') {
@@ -906,6 +917,7 @@ server.listen(PORT, HOST, () => {
   startQueue();
   console.log(`手机模拟器调试台: ${ORIGIN}/sim`);
   console.log(`裸屏移动端预览页: ${ORIGIN}/?theme=light`);
+  console.log(`运营管理后台 ${ORIGIN}/admin`);
   console.log(USE_CLOUD_APIMART
     ? '真实云端出片模型已开启: APIMart magi-2 (15s) + DeepSeek v4.1-flash'
     : '当前为本机试剪预览模式（配置 APIMART_API_KEY 后自动开启真实云端模型）');

@@ -6,6 +6,7 @@ const paths = {
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   close:'<path d="m6 6 12 12M18 6 6 18"/>',
   users:'<circle cx="10" cy="8" r="3"/><path d="M3 20v-2a7 7 0 0 1 14 0v2m0-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 2 4"/>',
+  feedback:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
   reconciliation:'<path d="M4 5h15v15H4zM7 9h9M7 13h3m3 2 2 2 4-5"/>',
   staff:'<path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z"/><path d="m9 12 2 2 4-5"/>',
   providers:'<path d="M7 6H3v12h4m10-12h4v12h-4m-2-14-6 16"/>',
@@ -26,7 +27,8 @@ export const pages = {
   jobs:['生成任务','查看视频和图片的处理进度，跟进失败原因与人工复核。'],
   merchants:['商家档案','按商家编号或门店名称查找档案，追溯关联业务。'],
   orders:['业务订单','核对充值与预览订单，记录售后跟进结果。'],
-  users:['用户管理','查询账号、会员权益与积分流水。'],
+  users:['用户管理','查询账号、会员权益、积分流水与消耗记录。'],
+  feedback:['用户反馈','查看 App 用户提交的问题与建议，并记录处理回复。'],
   reconciliation:['财务对账','核对订单、钱包入账与生成计费流水，追踪异常处理。'],
   providers:['供应商配置','管理 APIMart 账号的 API 密钥。'],
   staff:['后台账号','管理后台人员、角色与账号状态。'],
@@ -36,10 +38,10 @@ export const pages = {
 const states = {
   ACTIVE:'进行中', QUEUED:'排队中', PREPARING:'准备中', WORKING:'生成中',
   VOICE:'制作配音', AVATAR:'生成画面', RENDER:'合成中', REVIEW:'内容审核', READY:'已完成', FAILED:'失败',
-  PENDING:'待处理', CREDITED:'已到账', CLOSED:'已关闭', EXPIRED:'已过期', COMPLETED:'已提交生成',
+  PENDING:'待处理', CREDITED:'已到账', PAID:'已支付', CLOSED:'已关闭', EXPIRED:'已过期', COMPLETED:'已提交生成',
   open:'跟进中', resolved:'已处理', spent:'已扣费', held:'已冻结', released:'已释放', unmetered:'无计费记录'
 };
-const actions = {review:'任务复核',support:'订单售后','service.resume':'恢复受理','service.pause':'暂停受理','delivery.hold':'暂停成片交付','delivery.release':'恢复成片交付'};
+const actions = {review:'任务复核',support:'订单售后','job.fail':'终止任务并退还积分','service.resume':'恢复受理','service.pause':'暂停受理','delivery.hold':'暂停成片交付','delivery.release':'恢复成片交付','account.delete':'用户注销账号','feedback.resolve':'处理用户反馈'};
 const targets = {job:'生成任务',order:'业务订单',service:'服务开关',generation:'内容生成',payment:'新建订单'};
 const issueNames={expiredPending:'已过期仍待支付',missingCredit:'缺少到账流水',creditMismatch:'订单与入账不符',orphanCredit:'缺少对应订单',unmatchedUsage:'计费未匹配任务'};
 const periods = { all:'全部', day:'按天', '7d':'近7天', '1m':'近一个月', '6m':'近半年' };
@@ -67,7 +69,7 @@ export function compactId(value) {
 }
 function badge(value) {
   if (!value) return '<span class="muted">—</span>';
-  const tone = ['READY','CREDITED','COMPLETED','resolved','spent'].includes(value) ? 'good'
+  const tone = ['READY','CREDITED','PAID','COMPLETED','resolved','spent'].includes(value) ? 'good'
     : value==='FAILED' ? 'bad' : ['PENDING','open','QUEUED','REVIEW','held'].includes(value) ? 'wait' : '';
   return `<span class="badge ${tone}">${escape(states[value] || value)}</span>`;
 }
@@ -76,7 +78,7 @@ export function empty(title,description='',action='') {
 }
 const heading = (title,action='') => `<div class="section-head"><h2>${escape(title)}</h2>${action}</div>`;
 const table = (heads,rows) => `<div class="table-scroll" tabindex="0" role="region" aria-label="${escape(heads[0])}记录"><table><thead><tr>${heads.map(s=>`<th scope="col">${s}</th>`).join('')}</tr></thead><tbody>${rows.map(cols=>`<tr>${cols.map((v,i)=>`<td data-label="${escape(heads[i])}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-const kind = item => ({video:'视频',image:'图片',alipay:'支付宝充值',preview:'模拟视频订单'}[item.kind] || item.kind);
+const kind = item => ({video:'视频',image:'图片',alipay:'支付宝充值',preview:'模拟视频订单',commerce_membership:'会员套餐',commerce_points:'积分礼包'}[item.kind] || item.kind);
 const options = (labels,current) => Object.entries(labels).map(([value,label])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(label)}</option>`).join('');
 const sub = label => `<small class="subline">${text(label)}</small>`;
 const merchantName = row => row.storeName || '未填写店名';
@@ -93,7 +95,7 @@ const identity = row => ident(row.owner);
 const listTitles = {jobs:'生成任务',orders:'业务订单',merchants:'商家档案',audit:'操作日志',reconciliation:'对账记录'};
 const placeholders = {jobs:'任务名称、编号或商家',orders:'订单号、交易号或商家',merchants:'店名或商家编号',audit:'操作人、动作、对象或原因',reconciliation:'订单号、目标编号、交易号或账号'};
 function filterForm(section,params) {
-  const status = section==='jobs' ? ['ACTIVE','QUEUED','PREPARING','VOICE','AVATAR','RENDER','REVIEW','WORKING','READY','FAILED'] : section==='orders' ? ['PENDING','CREDITED','CLOSED','EXPIRED','COMPLETED'] : [];
+  const status = section==='jobs' ? ['ACTIVE','QUEUED','PREPARING','VOICE','AVATAR','RENDER','REVIEW','WORKING','READY','FAILED'] : section==='orders' ? ['PENDING','CREDITED','PAID','CLOSED','EXPIRED','COMPLETED'] : [];
   const period = Object.hasOwn(periods, params.period) ? params.period : null;
   return `<form id="filters" class="filters">
     ${period ? `<p class="period-summary">统计周期 · ${escape(period==='day' && params.date ? params.date : periods[period])}</p>` : ''}
@@ -102,6 +104,7 @@ function filterForm(section,params) {
     <label class="field"><span>${section==='jobs'?'人工复核':'售后跟进'}</span><select name="caseStatus">${options({'':'全部记录',open:'跟进中',resolved:'已处理'},params.caseStatus)}</select></label>` : ''}
     ${section==='jobs'?`<label class="field"><span>成片交付</span><select name="delivery">${options({'':'全部交付状态',held:'已暂停交付'},params.delivery)}</select></label>`:''}
     ${section==='reconciliation'?`<label class="field"><span>记录范围</span><select name="scope">${options({'':'当前异常',credits:'全部钱包入账'},params.scope)}</select></label>
+    <label class="field"><span>账务类别</span><select name="kind">${options({'':'全部类别',payment:'充值订单',usage:'生成扣费'},params.kind)}</select></label>
     <label class="field"><span>异常类型</span><select name="issue">${options({'':'全部类型',...issueNames},params.issue)}</select></label>
     <label class="field"><span>对账跟进</span><select name="caseStatus">${options({'':'全部记录',open:'跟进中',resolved:'已处理'},params.caseStatus)}</select></label>`:''}
     <button class="secondary" type="submit">查询</button>${Object.keys(params).some(k=>k!=='page') ? link(href(section),'清除筛选') : ''}
@@ -141,12 +144,12 @@ export function list(section,params,data,role) {
   if (section==='jobs') { heads = jobHeads; rows = jobRows(data.items,params); }
   if (section==='orders') {
     heads = ['订单编号','所属商家','金额','订单状态','售后跟进','创建时间'];
-    rows = data.items.map(r=>[`<a class="record-link" href="${escape(href(section,params,r.id))}">${compactId(r.id)}</a>`+sub(kind(r)),link(href('merchants',{q:r.owner}),merchantName(r),'record-link'),money(r.amountFen),badge(r.status),caseCell(r),when(r.created)]);
+    rows = data.items.map(r=>[`<a class="record-link" href="${escape(href(section,params,r.id))}">${compactId(r.id)}</a>`+sub(kind(r)+(r.skuTitle?' · '+r.skuTitle:'')),link(href('merchants',{q:r.owner}),merchantName(r),'record-link'),money(r.amountFen),badge(r.status),caseCell(r),when(r.created)]);
   }
   if (section==='reconciliation') {
     heads=['账务记录','订单或计费金额','实际钱包入账','核对结果','跟进状态'];
     rows=data.items.map(r=>[`<a class="record-link" href="${escape(href(section,params,r.id))}" aria-label="${escape((r.kind==='usage'?'查看计费流水 ':'查看充值记录 ')+r.reference)}">${r.kind==='usage'?'生成计费流水':'支付宝充值'}</a><small class="subline">${compactId(r.reference)}</small>`,
-      money(r.amountFen)+(r.owner?`<small class="subline">${compactId(r.owner)}</small>`:''),money(r.creditAmountFen)+(r.creditOwner?`<small class="subline">${compactId(r.creditOwner)}</small>`:''),
+      (r.pointsCost != null ? `${r.pointsCost} 积分` : money(r.amountFen))+(r.owner?`<small class="subline">${compactId(r.owner)}</small>`:''),money(r.creditAmountFen)+(r.creditOwner?`<small class="subline">${compactId(r.creditOwner)}</small>`:''),
       r.reason?`<span class="badge wait">${text(issueNames[r.reason])}</span>`:'<span class="badge good">已匹配</span>',caseCell(r)]);
   }
   if (section==='merchants') {
@@ -246,11 +249,14 @@ export function overview(data) {
       const params = id==='day' ? {period:id,date:data.dayDate || data.today} : {period:id};
       return `<a href="${escape(href('overview',params))}"${id===period?' aria-current="page"':''}>${label}</a>`;
     }).join('')}</nav>${period==='day' ? `<label class="stat-date">统计日期 <input type="date" name="date" data-stat-date value="${escape(data.dayDate)}" max="${escape(data.today)}" required></label>` : ''}</div>`;
+  const commerceStat = data.commerceSummary;
   const stats = [
     ['merchants','当前商家总数',number(m.merchantCount),href('merchants')],
     ['jobs','生成任务',number(data.jobCount),href('jobs',range)],
     ['orders','业务订单',number(data.orderCount),href('orders',range)],
-    ['orders','钱包入账',m.creditedFen==null?'无充值账本':money(m.creditedFen),href('reconciliation',{scope:'credits',...range}),m.creditedFen==null]
+    m.creditedFen==null && commerceStat
+      ? ['orders','会员与积分订单实收',`${money(commerceStat.paidFen)} <small>(${number(commerceStat.pointsGranted)} 积分)</small>`,href('orders',range),false]
+      : ['orders','钱包入账',m.creditedFen==null?'无充值账本':money(m.creditedFen),href('reconciliation',{scope:'credits',...range}),m.creditedFen==null]
   ];
   const latency=m.videoP95Ms;
   const duration=latency==null?'<small>暂无已结束视频</small>':latency<1000?number(latency)+' 毫秒':
@@ -288,11 +294,11 @@ function paymentEvidence(row) {
   const sides=[['订单金额',row.amountFen,row.owner,'没有对应订单'],['实际钱包入账',row.creditAmountFen,row.creditOwner,'没有入账流水']];
   return `<div class="finance-evidence"><dl class="finance-comparison">${sides.map(([label,value,owner,missing])=>`<div><dt>${label}</dt><dd class="evidence-amount">${money(value)}</dd><dd class="evidence-owner">${owner?'所属账号 '+ident(owner):missing}</dd></div>`).join('')}</dl>${differences.length?`<p class="evidence-difference">${escape(differences.join('。'))}。</p>`:''}</div>`;
 }
-export function detail(section,params,data) {
+export function detail(section,params,data,canWrite=false) {
   const r=data.item, isJob=section==='jobs', finance=section==='reconciliation',name=isJob?'任务复核':finance?'对账跟进':'售后跟进';
   const facts = finance ? [
     ['记录编号',ident(r.reference)],['核对结果',text(issueNames[r.reason] || (r.credited!=null?'已匹配':'暂无异常'))],
-    ...(r.kind==='payment'?[['平台交易号',ident(r.tradeNo)],['入账时间',when(r.credited)],...(r.hasOrder?[['订单状态',badge(r.status)],['关联订单',link(href('orders',{},r.reference),r.reference,'text-link identifier')]]:[])]:[['计费所属账号',ident(r.owner)],['计费金额',money(r.amountFen)],['任务类型',text(kind({kind:r.usageKind}))]])
+    ...(r.kind==='payment'?[['平台交易号',ident(r.tradeNo)],['入账时间',when(r.credited)],...(r.hasOrder?[['订单状态',badge(r.status)],['关联订单',link(href('orders',{},r.reference),r.reference,'text-link identifier')]]:[])]:[['计费所属账号',ident(r.owner)],['计费金额',r.pointsCost!=null?`${number(r.pointsCost)} 积分`:money(r.amountFen)],['任务类型',text(kind({kind:r.usageKind}))]])
   ] : [
     [isJob?'任务编号':'订单编号',ident(r.id)],['所属商家',link(href('merchants',{q:r.owner}),merchantName(r))+sub(r.owner)],
     [isJob?'任务类型':'订单类型',text(kind(r))],
@@ -300,13 +306,19 @@ export function detail(section,params,data) {
     [isJob?'更新时间':'到期时间',when(isJob?r.updated:r.expires)]
   ];
   if (isJob) {
-    facts.push(['计费金额',money(r.amountFen)],['计费状态',badge(r.feeState)]);
+    facts.push(['计费金额',r.pointsCost!=null?`${number(r.pointsCost)} 积分`:money(r.amountFen)],['计费状态',badge(r.feeState)]);
     if (r.templateName) facts.push(['使用模板',text(r.templateName)]);
+    if (r.aspectRatio) facts.push(['输出画幅',text(r.aspectRatio)]);
+    if (r.providerId) facts.push(['上游任务号',ident(r.providerId)]);
+    if (r.scriptPreview) facts.push(['口播 / 分镜',`<span class="reason">${text(r.scriptPreview)}</span>`]);
     if (r.deletedAt) facts.push(['商家删除时间',when(r.deletedAt)]);
     if (r.error) facts.push(['失败原因',`<span class="error-text">${text(r.error)}</span>`]);
   } else if (!finance) {
     facts.push([r.kind==='preview'?'模拟金额':'订单金额',money(r.amountFen)]);
-    if (r.tradeNo) facts.push(['平台交易号',ident(r.tradeNo)]);
+    if (r.skuTitle) facts.push(['购买商品',text(r.skuTitle)]);
+    if (r.pointsGranted) facts.push(['发放积分',`${number(r.pointsGranted)} 积分`]);
+    if (r.payChannel) facts.push(['支付方式',r.payChannel==='sandbox'?'沙盒体验（免实付）':'钱包余额支付']);
+    if (r.tradeNo) facts.push([r.kind?.startsWith('commerce_')?'商品编码':'平台交易号',ident(r.tradeNo)]);
     if (r.credited!=null) facts.push(['到账时间',when(r.credited)]);
     if (r.kind==='alipay') facts.push(['实际钱包入账',money(r.creditAmountFen)],['实际入账账号',ident(r.creditOwner)],
       ['核对账务',link(href('reconciliation',{},'payment:'+r.id),issueNames[r.reconciliationReason] || '查看账务证据')]);
@@ -314,10 +326,17 @@ export function detail(section,params,data) {
   }
   const note=isJob?'复核记录用于运营跟进，生成状态由任务流程更新。':'这里保存人工跟进记录。退款须在支付渠道办理，金额与状态以渠道凭证为准。';
   const canRecord=!finance || r.reason || data.version;
+  const forceFailPanel = isJob && canWrite && !['READY','FAILED'].includes(r.state)
+    ? `<section class="panel"><div class="section-head"><h2>异常处理 · 终止卡死任务</h2><span class="badge wait">进行中</span></div><div class="section-body">
+        <form id="job-force-fail-form" class="case-form"><p class="hint">若上游供应商长期卡住或需要人工介入止损，终止后任务将置为失败，系统自动退还本次冻结积分/额度。</p>
+        <label class="field"><span>终止原因</span><textarea name="reason" required maxlength="500" placeholder="填写人工终止与退还积分的原因"></textarea></label>
+        <p class="form-error" role="alert" hidden></p><button type="submit" class="secondary">终止任务并退还冻结积分</button></form></div></section>`
+    : '';
   return link(href(section,params),'返回'+listTitles[section],'text-link back')+
     `<section class="panel record-detail">${heading(isJob ? r.title || '生成任务':finance?'账务证据':'订单信息')}${finance && r.kind==='payment'?paymentEvidence(r):''}<dl class="facts">${facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>
     ${isJob?media(r):''}
     ${isJob && r.kind==='video' && r.state==='READY' && r.deletedAt==null?'<section class="panel" id="delivery"><p class="busy" role="status">正在读取成片交付状态…</p></section>':''}
+    ${forceFailPanel}
     ${canRecord?`<section class="panel">${heading(name,caseCell(r))}<div class="section-body">
       <form id="case-form" data-version="${data.version}" class="case-form"><p class="hint">${note}</p>
       <label class="field"><span>处理状态</span><select name="status">${options({open:'跟进中',resolved:'已处理'},r.caseStatus || 'open')}</select></label>

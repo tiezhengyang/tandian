@@ -5,6 +5,7 @@ const { dataDir } = require('./config');
 const db = new DatabaseSync(join(dataDir, 'studio.sqlite'));
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS assets (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, created INTEGER NOT NULL
@@ -74,20 +75,39 @@ for (const [name, type] of [['state', "TEXT NOT NULL DEFAULT 'FAILED'"], ['error
 }
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS image_requests_owner_key ON image_requests(owner, request) WHERE request IS NOT NULL');
 
+let txDepth = 0;
 function transaction(action) {
-  db.exec('BEGIN IMMEDIATE');
+  const nested = txDepth > 0;
+  const sp = nested ? `sp_${txDepth}` : '';
+  let begun = false;
+  if (nested) db.exec(`SAVEPOINT ${sp}`);
+  else db.exec('BEGIN IMMEDIATE');
+  begun = true;
+  txDepth += 1;
   try {
     const result = action();
-    db.exec('COMMIT');
+    if (nested) db.exec(`RELEASE SAVEPOINT ${sp}`);
+    else db.exec('COMMIT');
     return result;
   } catch (error) {
-    db.exec('ROLLBACK');
+    if (begun) {
+      try {
+        if (nested) {
+          db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+          db.exec(`RELEASE SAVEPOINT ${sp}`);
+        } else {
+          db.exec('ROLLBACK');
+        }
+      } catch {}
+    }
     throw error;
+  } finally {
+    if (begun) txDepth -= 1;
   }
 }
 
 function setState(id, state, error = null) {
-  db.prepare('UPDATE jobs SET state=?, error=?, updated=? WHERE id=?').run(state, error, Date.now(), id);
+  return db.prepare("UPDATE jobs SET state=?, error=?, updated=? WHERE id=? AND state NOT IN ('READY','FAILED')").run(state, error, Date.now(), id).changes > 0;
 }
 
 module.exports = { db, transaction, setState };

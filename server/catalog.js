@@ -1,5 +1,5 @@
 const { randomUUID, createHash } = require('node:crypto');
-const { RATES } = require('./wallet-usage');
+const { resolveBilling } = require('./wallet-usage');
 const { generationPaused } = require('./admin-controls');
 const { resolve, join } = require('node:path');
 const { readFile, writeFile, rm } = require('node:fs/promises');
@@ -52,8 +52,9 @@ const setDraftCopy = db.prepare(`INSERT INTO studio_drafts (owner,idea,lines) VA
 const setDraftAssets = db.prepare(`INSERT INTO studio_drafts (owner,excluded_assets) VALUES (?,?)
   ON CONFLICT(owner) DO UPDATE SET excluded_assets=excluded.excluded_assets`);
 const insertAsset = db.prepare('INSERT INTO assets (id, owner, created, kind, generated) VALUES (?,?,?,?,?)');
-const imageStatus = db.prepare('UPDATE image_requests SET state=?,error=? WHERE id=?');
+const imageStatus = db.prepare("UPDATE image_requests SET state=?,error=? WHERE id=? AND state NOT IN ('READY','FAILED')");
 const processingImages = new Set();
+const imagePendingSince = new Map();
 
 async function completeImage(id, owner, kind, description, reference, providerTask) {
   if (processingImages.has(id)) return;
@@ -61,7 +62,13 @@ async function completeImage(id, owner, kind, description, reference, providerTa
   const source = join(media.uploadsDir, id + '.image');
   const target = media.assetsPath(id);
   let saved = false;
+  let retryScheduled = false;
   try {
+    const current = db.prepare('SELECT state FROM image_requests WHERE id=?').get(id);
+    if (!current || ['READY', 'FAILED'].includes(current.state)) {
+      imagePendingSince.delete(id);
+      return;
+    }
     const data = reference ? (await readFile(media.assetsPath(reference.id))).toString('base64') : undefined;
     const image = providerTask ? await config.apimartCreative.waitImage(providerTask) :
       await providers.image(kind, description, data, task => {
@@ -69,22 +76,48 @@ async function completeImage(id, owner, kind, description, reference, providerTa
       });
     await writeFile(source, image);
     await media.normalizeImage(source, target);
-    if (config.live) await providers.moderate('image', { imageBase64: (await readFile(target)).toString('base64') });
-    transaction(() => {
+    if (config.live || (process.env.MODERATION_URL && process.env.MODERATION_TOKEN)) {
+      await providers.moderate('image', { imageBase64: (await readFile(target)).toString('base64') });
+    }
+    const committed = transaction(() => {
+      const res = imageStatus.run('READY', null, id);
+      if (!res.changes) return false;
       insertAsset.run(id, owner, Date.now(), kind, 1);
-      imageStatus.run('READY', null, id);
+      return true;
     });
-    saved = true;
+    saved = committed;
+    imagePendingSince.delete(id);
   } catch (error) {
-    if (error.code === 'APIMART_IMAGE_PENDING') return;
-    console.error('Image request failed', id, error.code || error.name);
-    imageStatus.run('FAILED', '图片生成或审核未通过，请修改描述后重试。', id);
+    if (error.code === 'APIMART_IMAGE_PENDING') {
+      const row = db.prepare('SELECT state, provider_task FROM image_requests WHERE id=?').get(id);
+      if (!row || ['READY', 'FAILED'].includes(row.state)) {
+        imagePendingSince.delete(id);
+        return;
+      }
+      const startedAt = imagePendingSince.get(id) ?? Date.now();
+      imagePendingSince.set(id, startedAt);
+      if (row.provider_task && Date.now() - startedAt < 25 * 60 * 1000) {
+        retryScheduled = true;
+        setTimeout(() => {
+          processingImages.delete(id);
+          void completeImage(id, owner, kind, description, reference, row.provider_task)
+            .catch(err => console.error('Image retry:', err.name));
+        }, 60000).unref();
+        return;
+      }
+      imagePendingSince.delete(id);
+      imageStatus.run('FAILED', '生图超时，已自动退还本次冻结积分，请稍后重试。', id);
+    } else {
+      imagePendingSince.delete(id);
+      console.error('Image request failed', id, error.code || error.name);
+      imageStatus.run('FAILED', '图片生成或审核未通过，请修改描述后重试。', id);
+    }
   } finally {
     try {
       await rm(source, { force: true });
       if (!saved) await rm(target, { force: true });
     } finally {
-      processingImages.delete(id);
+      if (!retryScheduled) processingImages.delete(id);
     }
   }
 }
@@ -176,7 +209,7 @@ function registerImages(app, isBanned) {
   });
 }
 
-function registerCatalog(app, alipay, controls) {
+function registerCatalog(app, alipay, controls, pointsUsage = null) {
   db.prepare("UPDATE image_requests SET state='FAILED',error='服务重启时未记录上游任务，请先核对后重试。' WHERE state='WORKING' AND provider_task IS NULL").run();
   const resumeImage = row => {
     if (config.apimartCreative && row.state === 'WORKING' && row.provider_task) {
@@ -365,17 +398,29 @@ function registerCatalog(app, alipay, controls) {
     const reference = typeof referenceId === 'string' && getAsset.get(req.owner, referenceId, 'product');
     if (referenceId && (kind !== 'product' || !reference)) return invalid(res, '参考图不可用。');
     if (reference && !providers.imageEditAI) return invalid(res, '出片服务尚未配置参考图编辑。', 503);
-    const metered = alipay?.billing(req.owner) === true;
+    const walletMetered = alipay?.billing(req.owner) === true;
     const request = req.get('Idempotency-Key');
     if (request !== undefined && !/^[a-zA-Z0-9_-]{8,100}$/.test(request)) return invalid(res, '生图请求编号无效。');
-    if (metered && (!/^[a-zA-Z0-9_-]{8,100}$/.test(request || '') || req.body.walletQuoteFen !== RATES.image)) {
+    const charge = resolveBilling({
+      kind: 'image',
+      owner: req.owner,
+      walletMetered,
+      pointsUsage,
+      strictPoints: process.env.POINTS_BILLING === '1',
+      paymentMethod: req.body.paymentMethod,
+      walletQuoteFen: req.body.walletQuoteFen,
+      pointsQuote: req.body.pointsQuote,
+    });
+    if (charge.status) return invalid(res, charge.message, charge.status);
+    if (charge.mode !== 'free' && !/^[a-zA-Z0-9_-]{8,100}$/.test(request || '')) {
       return invalid(res, '请确认本张图片的价格再提交。', 409);
     }
     const fingerprint = request ? createHash('sha256').update(JSON.stringify([kind, description, reference?.id || null])).digest('hex') : null;
     const id = randomUUID();
     const allowed = transaction(() => {
       const prior = request && (db.prepare('SELECT id AS target_id, fingerprint FROM image_requests WHERE owner=? AND request=?').get(req.owner, request)
-        || (metered && alipay.usage.find(req.owner, 'image', request)));
+        || (alipay?.billing(req.owner) && alipay.usage.find(req.owner, 'image', request))
+        || pointsUsage?.find(req.owner, 'image', request));
       if (prior) return prior.fingerprint === fingerprint ? { existing: prior.target_id } : { status: 409, message: '此请求编号已用于另一张图片。' };
       if (providerVersion !== config.providerVersion) return { status: 409, message: '生成供应商已更新，请刷新后重新确认。' };
       if (!controls.enabled('generation')) return { status: 503, message: generationPaused };
@@ -383,8 +428,11 @@ function registerCatalog(app, alipay, controls) {
       const own = db.prepare('SELECT COUNT(*) n FROM image_requests WHERE owner=? AND created>=?').get(req.owner, since);
       const total = db.prepare('SELECT COUNT(*) n FROM image_requests WHERE created>=?').get(since);
       if (own.n >= 8 || total.n >= 60) return { status: 429, message: '今日生图额度已用完，请稍后再试。' };
-      if (metered && !alipay.usage.reserve({ owner: req.owner, kind: 'image', request, id, fingerprint })) {
+      if (charge.mode === 'wallet' && !alipay.usage.reserve({ owner: req.owner, kind: 'image', request, id, fingerprint })) {
         return { status: 402, message: '可用余额不足，请先充值。' };
+      }
+      if (charge.mode === 'points' && (!pointsUsage || !pointsUsage.reserve({ owner: req.owner, kind: 'image', request, id, fingerprint }))) {
+        return { status: 402, message: '可用积分不足，请先充值积分。' };
       }
       db.prepare("INSERT INTO image_requests (id,owner,kind,created,state,request,fingerprint) VALUES (?,?,?,?,'WORKING',?,?)")
         .run(id, req.owner, kind, Date.now(), request ?? null, fingerprint);

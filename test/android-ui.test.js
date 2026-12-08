@@ -112,7 +112,7 @@ test('Android bundle keeps the mobile template, creation, work and account contr
     // Samples lead the home screen, with photo and draft entry points.
     assert.match(page, /<div class="template-grid" id="template-list"><\/div>/);
     assert.match(page, /id="templates-title">探店视频模板/);
-    assert.match(page, /id="resume-draft"[^>]*hidden>继续上次制作/);
+    assert.doesNotMatch(page, /id="resume-draft"|继续上次制作/);
     assert.match(page, /id="blank-project"[^>]*>从照片开始/);
     assert.doesNotMatch(page, /desk-label/);
     assert.match(css, /\.template-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
@@ -171,7 +171,7 @@ test('Android bundle keeps the mobile template, creation, work and account contr
     assert.match(page, /id="template-search-status"[^>]*role="status"/);
     assert.ok(!top.includes('连接设置'), 'technical setup should not be a public header action');
     const wallet = page.match(/<section id="android-account"[\s\S]*?(?=<dialog id="android-auth-dialog"|<p id="message")/)?.[0] || '';
-    for (const text of ['会员充值', '余额充值', '账户与充值', '我的创作资产', '其他服务', '支付宝', '服务条款', '星造娱乐传媒(深圳)有限公司']) {
+    for (const text of ['会员充值', '积分充值', '账户与充值', '我的创作资产', '其他服务', '支付宝', '服务条款', '星造娱乐传媒(深圳)有限公司']) {
       assert.ok(wallet.includes(text), `wallet is missing ${text}`);
     }
     assert.doesNotMatch(wallet, /预充值|内测设置|充值 ¥99|data-pack=/);
@@ -184,9 +184,9 @@ test('Android bundle keeps the mobile template, creation, work and account contr
     assert.match(bottomNav, /id="home-wallet-balance"/);
     // Generation page: price, live balance and in-flight reservation slots for the wallet refresh.
     assert.match(page, /<span id="checkout-label">生成费用<\/span><output id="checkout-price" aria-live="polite">待开通<\/output>/);
-    assert.match(page, /<div id="make-billing" class="make-billing" aria-label="钱包" aria-live="polite" hidden>/);
+    assert.match(page, /<div id="make-billing" class="make-billing" aria-label="积分账户" aria-live="polite" hidden>/);
     assert.match(page, /<output id="make-balance">暂不可查<\/output>/);
-    assert.match(page, /<output id="make-held">¥0.00<\/output>/);
+    assert.match(page, /<output id="make-held">0 积分<\/output>/);
     assert.match(page, /id="make-service-note"/);
     assert.match(wallet, /id="account-service-state" role="status">待开通/);
     assert.match(wallet, /data-account-jump="store"[\s\S]*data-account-jump="saved-templates"/);

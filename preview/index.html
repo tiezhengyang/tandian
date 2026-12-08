@@ -127,6 +127,7 @@
             <label>语言<select id="language"><option value="zh">普通话</option></select></label>
             <label>音色<select id="voice"></select></label>
             <label>方言口音<select id="accent"></select></label>
+            <button type="button" id="preview-voice" class="secondary">试听音色</button>
           </div>
           <p id="accent-note" class="hint" hidden>连接方言配音服务后可用粤语、四川话和东北话。</p>
         </div>
@@ -205,6 +206,7 @@
           </form>
         </details>
         <div class="work-grid" id="history-list"></div>
+        <button id="history-load-more" class="secondary block" type="button" hidden>加载更多作品</button>
       </section>
       <section id="job" hidden>
         <div class="heading"><h1 id="job-title">门店视频</h1><p id="status" role="status"></p></div>
@@ -232,6 +234,7 @@
           </ol>
           <p>可以先离开，稍后到「作品」查看进度。</p>
         </div>
+        <button id="job-retry-reuse" class="secondary block" type="button" hidden>用此配置再拍一条</button>
       </section>
       <p id="message" role="status" hidden></p>
       </div>
@@ -267,7 +270,14 @@
     </dialog>
     <dialog id="tutorial-dialog" aria-labelledby="tutorial-title">
       <div class="split"><h2 id="tutorial-title">视频教程</h2><button id="close-tutorial" class="text-button">关闭</button></div>
+      <div id="tutorial-step-tabs" class="tutorial-step-tabs" role="tablist" aria-label="拍摄与复刻步骤">
+        <button type="button" class="tutorial-step-tab" role="tab" data-tutorial-tab="1" aria-selected="true">门店环境</button>
+        <button type="button" class="tutorial-step-tab" role="tab" data-tutorial-tab="2" aria-selected="false">产品特写</button>
+        <button type="button" class="tutorial-step-tab" role="tab" data-tutorial-tab="3" aria-selected="false">出镜配音</button>
+        <button type="button" class="tutorial-step-tab" role="tab" data-tutorial-tab="4" aria-selected="false">口播文案</button>
+      </div>
       <video id="tutorial-video" controls playsinline preload="metadata"></video>
+      <div id="tutorial-guide-card" class="tutorial-guide-card" hidden></div>
       <p id="tutorial-status" class="hint" role="status" hidden></p>
     </dialog>
   </div>

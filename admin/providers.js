@@ -1,3 +1,5 @@
+import { escape } from './views.js';
+
 const keySources = {
   deployment: '当前使用部署密钥',
   stored: '当前使用后台保存的密钥',
@@ -24,8 +26,8 @@ export function renderProviders({ content, data, api, notify, reload, signal }) 
       <p class="hint" data-provider-status role="status"></p>
       <button type="button" class="secondary" data-reconcile hidden>核对并采用最新版本</button>
       <div class="readiness-actions"><button type="button" class="text-link" data-check>重新检查发布条件</button>
-      <a href="#controls" target="_blank" rel="noopener">打开服务开关</a></div></aside>
-    </form></div></section>`;
+      <a href="#controls">打开服务开关</a></div></aside>
+    </form>${data.deployment?`<p class="hint">当前实例模型：视频 <code>${escape(data.deployment.video)}</code> · 文案 <code>${escape(data.deployment.text)}</code> · 生图 <code>${escape(data.deployment.image)}</code></p>`:''}</div></section>`;
   const form = content.querySelector('[data-provider-form]');
   const submit = form.querySelector('[type=submit]');
   const status = form.querySelector('[data-provider-status]');

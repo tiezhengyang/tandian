@@ -497,3 +497,38 @@ test('a selected template drafts from the current merchant without propagating a
   const next=await client.request('/draft',{method:'POST',body:JSON.stringify({...body,variant:1})});
   assert.notEqual(next.storyboard,draft.storyboard);
 });
+
+test('previewSim with remoteImage/remoteAI capabilities bridges /studio/images, /studio-image download and /android/product-prompt', async () => {
+  const storage = new Map();
+  const calls = [];
+  const client = await loadClient({
+    ...presenterPhotos,
+    preview: true,
+    storage,
+    mockImages: async (url) => {
+      calls.push(url);
+      if (url === '/api/session') return Response.json({ mode: 'android', simBridge: true, token: 'sim-tok' });
+      if (url === '/api/android/capabilities') {
+        return Response.json({ scriptAI: true, imageAI: true, imageEditAI: false, apimartVideo: true });
+      }
+      if (url === '/api/android/product-prompt') return Response.json({ prompt: '暖调美食摄影提示词' });
+      if (url === '/api/studio/images') return Response.json({ id: 'img-req-1' }, { status: 202 });
+      if (url === '/api/studio/images/img-req-1') {
+        return Response.json({ state: 'READY', image: { id: 'img-req-1', url: 'http://127.0.0.1:8791/studio-image/img-req-1?token=ok' } });
+      }
+      if (url === 'http://127.0.0.1:8791/studio-image/img-req-1?token=ok') {
+        return new Response(jpegOf('generated-avatar'), { headers: { 'Content-Type': 'image/jpeg' } });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    },
+  });
+  await client.request('/studio');
+  const opt = await client.request('/android/product-prompt', { method: 'POST', body: JSON.stringify({ description: '一份黑椒牛排' }) });
+  assert.equal(opt.prompt, '暖调美食摄影提示词');
+  const created = await client.request('/studio/images', { method: 'POST', body: JSON.stringify({ kind: 'avatar', prompt: '亲和咖啡师' }) });
+  assert.equal(created.id, 'img-req-1');
+  const polled = await client.request('/studio/images/img-req-1');
+  assert.equal(polled.state, 'READY');
+  assert.ok(polled.image.id);
+  assert.ok(calls.includes('http://127.0.0.1:8791/studio-image/img-req-1?token=ok'));
+});

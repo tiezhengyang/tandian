@@ -1,8 +1,112 @@
-import { escape } from './views.js';
+import { compactId, empty, escape, href } from './views.js';
 import { renderProviders } from './providers.js';
+
+const feedbackCategories = { bug:'异常报错', billing:'会员/积分', template:'模板/配音', other:'其他建议' };
+const feedbackDate = n => n == null ? '—' : new Date(n).toLocaleString('zh-CN', { timeZone:'Asia/Shanghai', hour12:false });
+
+function renderFeedback(page) {
+  const { data, params, content, api, reload, notify, signal } = page;
+  const items = data.items || [];
+  const totalPages = Math.max(1, Math.ceil((data.total || 0) / (data.pageSize || 20)));
+  if (data.page > totalPages) {
+    location.replace(href('feedback', { ...params, page: totalPages }));
+    return;
+  }
+  const statusBadge = st => `<span class="badge ${st==='resolved'?'good':'wait'}">${st==='resolved'?'已处理':'待处理'}</span>`;
+  const rows = items.map(row => `<tr>
+    <td><a class="record-link" href="${escape(href('users',{},row.owner))}">${escape(row.storeName || ('用户 ' + row.owner.slice(-6)))}</a><small class="subline">${compactId(row.owner)}${row.contactMasked?' · '+escape(row.contactMasked):''}</small></td>
+    <td><span class="badge">${escape(feedbackCategories[row.category] || row.category)}</span><small class="subline">${escape(feedbackDate(row.created))}</small></td>
+    <td><span class="reason">${escape(row.message)}</span>${row.adminNote?`<small class="subline">回复：${escape(row.adminNote)}${row.resolvedBy?' · '+escape(row.resolvedBy):''}</small>`:''}</td>
+    <td>${statusBadge(row.status)}</td>
+    <td><button type="button" class="text-link" data-feedback-id="${row.id}">${row.status==='resolved'?'更新回复':'回复处理'}</button></td>
+  </tr>`).join('');
+  const filtered = Boolean(params.q || params.status || params.category);
+  content.innerHTML = `<section class="panel records-panel">
+    <form class="filters" id="feedback-filters">
+      <label class="field search-field"><span>搜索反馈</span><input type="search" name="q" maxlength="160" value="${escape(params.q||'')}" placeholder="反馈内容、店名或用户编号"></label>
+      <label class="field"><span>处理状态</span><select name="status">
+        <option value="">全部状态${data.openCount?`（${data.openCount} 待处理）`:''}</option>
+        <option value="open"${params.status==='open'?' selected':''}>待处理</option>
+        <option value="resolved"${params.status==='resolved'?' selected':''}>已处理</option>
+      </select></label>
+      <label class="field"><span>问题类型</span><select name="category">
+        <option value="">全部类型</option>
+        ${Object.entries(feedbackCategories).map(([k,v])=>`<option value="${k}"${params.category===k?' selected':''}>${v}</option>`).join('')}
+      </select></label>
+      <button type="submit" class="secondary">查询</button>
+      ${filtered?'<a class="text-link" href="#feedback">清除筛选</a>':''}
+    </form>
+    ${items.length?`<div class="table-scroll" tabindex="0" role="region" aria-label="用户反馈列表"><table><thead><tr><th scope="col">用户 / 门店</th><th scope="col">分类 / 提交时间</th><th scope="col">反馈内容与回复</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:
+      empty(filtered?'没有符合条件的反馈':'暂无用户反馈',filtered?'请调整关键词或筛选条件。':'App 端提交的问题与建议会汇总在这里。')}
+    <div class="footer-row"><span>共 ${data.total||0} 条反馈${data.openCount?`（其中待处理 ${data.openCount} 条）`:''}</span>${totalPages>1?`<div class="pager"><button type="button" class="secondary" data-page="${data.page-1}" ${data.page<=1?'disabled':''}>上一页</button><span>${data.page} / ${totalPages}</span><button type="button" class="secondary" data-page="${data.page+1}" ${data.page>=totalPages?'disabled':''}>下一页</button></div>`:''}</div>
+  </section>
+  <section class="panel" id="feedback-editor" hidden></section>`;
+
+  const filters = content.querySelector('#feedback-filters');
+  filters.onsubmit = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const next = href('feedback', {
+      q: filters.elements.q.value.trim(),
+      status: filters.elements.status.value,
+      category: filters.elements.category.value,
+    });
+    if (location.hash === next) reload(); else location.hash = next;
+  };
+  const editor = content.querySelector('#feedback-editor');
+  content.addEventListener('click', event => {
+    const btn = event.target.closest('[data-feedback-id]');
+    if (!btn) return;
+    const item = items.find(entry => String(entry.id) === btn.dataset.feedbackId);
+    if (!item) return;
+    editor.hidden = false;
+    editor.innerHTML = `<div class="section-head"><h2>处理用户反馈 #${item.id}</h2></div><div class="section-body">
+      <p class="reason"><strong>原反馈：</strong>${escape(item.message)}</p>
+      <form class="case-form" id="feedback-resolve-form">
+        <label class="field"><span>处理状态</span><select name="status">
+          <option value="resolved"${item.status==='resolved'?' selected':''}>已处理并回复</option>
+          <option value="open"${item.status==='open'?' selected':''}>退回待处理</option>
+        </select></label>
+        <label class="field field-wide"><span>处理回复（用户端可见，1–200 字，勿填手机号或凭据）</span><textarea name="note" maxlength="200" required>${escape(item.adminNote||'')}</textarea></label>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="actions"><button type="submit" class="primary">保存处理结果</button><button type="button" class="secondary" data-cancel>取消</button></div>
+      </form>
+    </div>`;
+    const form = editor.querySelector('#feedback-resolve-form');
+    const errorEl = form.querySelector('.form-error');
+    form.querySelector('[data-cancel]').onclick = () => { editor.replaceChildren(); editor.hidden = true; };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const submit = form.querySelector('[type=submit]');
+      if (submit.disabled) return;
+      errorEl.hidden = true;
+      submit.disabled = true;
+      try {
+        await api(`feedback/${item.id}/resolve`, {
+          method: 'POST', signal,
+          body: { status: form.elements.status.value, note: form.elements.note.value.trim() },
+        });
+        if (!signal.aborted && form.isConnected) {
+          notify('反馈处理已保存');
+          await reload();
+        }
+      } catch (err) {
+        if (!signal.aborted && form.isConnected) {
+          errorEl.textContent = err.message || '保存失败。';
+          errorEl.hidden = false;
+        }
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    form.elements.note.focus();
+  }, { signal });
+}
 
 export async function renderManagement(page) {
   if (page.section === 'providers') return renderProviders(page);
+  if (page.section === 'feedback') return renderFeedback(page);
   const {data, content, api, reload, notify, signal} = page;
   let accounts = data.items, migratedRoles = data.migratedRoles;
   const roles = {admin:'管理员', operator:'运营员'};

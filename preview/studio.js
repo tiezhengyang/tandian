@@ -144,7 +144,7 @@ function updateControls() {
   if (android) {
     $('product-camera').disabled = $('product-album').disabled = busy || product.photos.length >= 6;
     $('optimize-product').disabled = busy || !$('product-prompt').value.trim();
-    $('draft-primary').disabled = $('resume-draft').disabled = busy || !loaded;
+    $('draft-primary').disabled = busy || !loaded;
     if ($('quick-env-album')) {
       $('quick-env-album').disabled = $('quick-env-camera').disabled = busy || catalog.environment.length >= 6;
       $('quick-prod-album').disabled = $('quick-prod-camera').disabled = busy || product.photos.length >= 6;
@@ -631,8 +631,6 @@ function updateSummary() {
       return slot;
     }));
   }
-  $('resume-draft').hidden = !(activeTemplate || catalog.store?.name || catalog.environment.length || product.id ||
-    avatarId || hasCopy || $('idea').value.trim());
   syncQuickStudio();
 }
 
@@ -1071,42 +1069,98 @@ function renderTemplates() {
   };
 }
 
+const STEP_GUIDE_CARDS = {
+  1: {
+    title: '门店环境拍摄指引',
+    tips: ['门头全景 1 张：尽量正面居中拍全招牌与入口灯箱，保留地面引导视角。', '店内氛围 1–2 张：拍出堂食灯光、明档烟火气或临窗自然光，避免杂乱反光与路人正脸遮挡。'],
+  },
+  2: {
+    title: '主推菜品 / 产品拍摄指引',
+    tips: ['特写 1–2 张：贴近菜品 45° 斜拍，突出色泽、拉丝、气泡或蒸汽细节。', '若暂时缺少合适实拍图，可点「AI 生成产品图」输入菜品描述一键生成高清示意图。'],
+  },
+  3: {
+    title: '出镜形象与配音指引',
+    tips: ['推荐选用内置 AI 达人，或在「我的网红库」用描述词生成专属品牌形象。', '可在下方直接试听不同音色与方言口音效果；若上传真人照片，请确保已获本人肖像授权。'],
+  },
+  4: {
+    title: '口播文案编写指引',
+    tips: ['前 3 秒钩子：点明地理位置或反差卖点（如「藏在巷子里的现炒黄牛肉」）。', '15–25 秒成片建议控制在 40–75 字口播，留给画面切换和音效足够的节奏空间。'],
+  },
+};
+
 function initTutorials() {
   const dialog = $('tutorial-dialog');
   const video = $('tutorial-video');
+  const guideCard = $('tutorial-guide-card');
   const status = $('tutorial-status');
+  const stepTabs = Array.from(document.querySelectorAll('#tutorial-step-tabs [data-tutorial-tab]'));
   let tutorialRequest = 0;
-  for (const button of document.querySelectorAll('.tutorial-button')) {
-    button.onclick = () => {
-      const source = tutorials[button.dataset.tutorial] || '';
-      $('tutorial-title').textContent = '视频教程 · 第 ' + button.dataset.tutorial + ' 步';
-      status.textContent = '';
-      status.hidden = true;
-      video.onplaying = video.onerror = null;
-      if (!source) {
-        video.removeAttribute('src');
-        video.load();
-        status.textContent = '教程尚未上传。';
+  let tutorialBlobUrl = '';
+  const releaseTutorialUrl = () => {
+    if (tutorialBlobUrl) { URL.revokeObjectURL(tutorialBlobUrl); tutorialBlobUrl = ''; }
+  };
+  const showStep = stepNum => {
+    const key = String(stepNum || '1');
+    for (const tab of stepTabs) {
+      tab.setAttribute('aria-selected', String(tab.dataset.tutorialTab === key));
+    }
+    const source = tutorials[key] || '';
+    const guide = STEP_GUIDE_CARDS[key] || STEP_GUIDE_CARDS[1];
+    $('tutorial-title').textContent = source ? `视频教程 · 第 ${key} 步` : guide.title;
+    status.textContent = '';
+    status.hidden = true;
+    video.onplaying = video.onerror = null;
+    if (!source) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      video.hidden = true;
+      releaseTutorialUrl();
+      if (guideCard) {
+        guideCard.replaceChildren(...guide.tips.map(text => {
+          const p = document.createElement('p');
+          p.textContent = text;
+          return p;
+        }));
+        guideCard.hidden = false;
+      } else {
+        status.textContent = guide.tips.join('\n');
         status.hidden = false;
-        dialog.showModal();
-        return;
       }
-      const request = ++tutorialRequest;
-      dialog.showModal();
-      (async () => {
-        try {
-          let src = source;
-          if (android) src = URL.createObjectURL(await imageBlob(source));
-          if (request !== tutorialRequest || !dialog.open) return;
-          video.src = src;
-          await video.play();
-        } catch {
-          if (request !== tutorialRequest || !dialog.open) return;
-          status.textContent = '暂时无法播放视频。';
-          status.hidden = false;
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
+    video.hidden = false;
+    if (guideCard) guideCard.hidden = true;
+    const request = ++tutorialRequest;
+    if (!dialog.open) dialog.showModal();
+    (async () => {
+      try {
+        let src = source;
+        if (android) {
+          releaseTutorialUrl();
+          src = URL.createObjectURL(await imageBlob(source));
+          tutorialBlobUrl = src;
         }
-      })();
-    };
+        if (request !== tutorialRequest || !dialog.open) {
+          releaseTutorialUrl();
+          return;
+        }
+        video.src = src;
+        await video.play();
+      } catch {
+        releaseTutorialUrl();
+        if (request !== tutorialRequest || !dialog.open) return;
+        status.textContent = '暂时无法播放视频。';
+        status.hidden = false;
+      }
+    })();
+  };
+  for (const tab of stepTabs) {
+    tab.onclick = () => showStep(tab.dataset.tutorialTab);
+  }
+  for (const button of document.querySelectorAll('.tutorial-button')) {
+    button.onclick = () => showStep(button.dataset.tutorial);
   }
   $('close-tutorial').onclick = () => dialog.close();
   dialog.onclose = () => {
@@ -1115,6 +1169,9 @@ function initTutorials() {
     video.pause();
     video.removeAttribute('src');
     video.load();
+    releaseTutorialUrl();
+    video.hidden = false;
+    if (guideCard) guideCard.hidden = true;
     status.hidden = true;
   };
 }
@@ -1190,6 +1247,73 @@ function updateAccents(selected = $('accent').value) {
   $('accent').value = mandarin && catalog.accents.some(item => item.id === selected && item.available) ? selected : 'standard';
   $('accent').disabled = !mandarin;
   $('accent-note').hidden = !mandarin || catalog.accents.some(item => item.id !== 'standard' && item.available);
+  if ($('quick-accent')) {
+    $('quick-accent').replaceChildren(...Array.from($('accent').options).map(opt => {
+      const copy = new Option(opt.textContent, opt.value);
+      copy.disabled = opt.disabled;
+      return copy;
+    }));
+    $('quick-accent').value = $('accent').value;
+    $('quick-accent').disabled = $('accent').disabled;
+  }
+}
+
+let activePreviewAudio = null;
+let activePreviewUrl = '';
+function stopVoicePreview() {
+  if (activePreviewAudio) { activePreviewAudio.pause(); activePreviewAudio = null; }
+  if (activePreviewUrl) { URL.revokeObjectURL(activePreviewUrl); activePreviewUrl = ''; }
+}
+async function playVoicePreview(button) {
+  const original = button?.textContent || '试听';
+  const language = $('language')?.value || 'zh';
+  const voice = $('voice')?.value || 'natural';
+  const accent = $('accent')?.value || 'standard';
+  stopVoicePreview();
+  if (button) { button.disabled = true; button.textContent = '合成中…'; }
+  try {
+    let result;
+    if (android?.voicePreview) {
+      result = await android.voicePreview({ language, voice, accent });
+    } else {
+      const previewToken = await session();
+      const response = await fetch('/api/studio/voice-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(previewToken ? { Authorization: 'Bearer ' + previewToken } : {}) },
+        body: JSON.stringify({ language, voice, accent }),
+      });
+      if (response.ok && response.headers.get('content-type')?.includes('audio/')) {
+        result = { blob: await response.blob() };
+      } else {
+        const data = await response.json().catch(() => ({}));
+        result = { sampleText: data.sampleText || '欢迎来到本店，今天主推这道招牌美食！' };
+      }
+    }
+    if (result?.blob) {
+      const url = URL.createObjectURL(result.blob);
+      const audio = new Audio(url);
+      activePreviewAudio = audio;
+      activePreviewUrl = url;
+      audio.onended = audio.onerror = () => {
+        if (activePreviewUrl === url) { URL.revokeObjectURL(url); activePreviewUrl = ''; }
+        if (activePreviewAudio === audio) activePreviewAudio = null;
+      };
+      await audio.play();
+    } else if (window.speechSynthesis && result?.sampleText) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(result.sampleText);
+      utter.lang = language === 'en' ? 'en-US' : language === 'es' ? 'es-ES' : 'zh-CN';
+      utter.rate = voice === 'crisp' ? 1.15 : voice === 'soft' ? 0.92 : 1;
+      window.speechSynthesis.speak(utter);
+      message('当前使用系统语音试听示例音色。', false);
+    } else {
+      message('当前环境不支持音色试听，成片生成时会自动配音。');
+    }
+  } catch (error) {
+    message(error?.message || '音色试听失败。');
+  } finally {
+    if (button) { button.disabled = false; button.textContent = original; }
+  }
 }
 
 function createShotThumb(kind, photos, photo, index) {
@@ -1388,6 +1512,21 @@ $('product-form').onsubmit = event => {
   }, event.submitter);
 };
 
+async function waitImageTask(id) {
+  for (let attempt = 0; attempt < 75; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const result = await api('/studio/images/' + id);
+    if (result.state === 'FAILED') throw new Error(result.error);
+    if (result.state === 'READY') return result.image;
+  }
+  throw new Error('生图等待超时，请稍后重试。');
+}
+
+async function generateAndWaitImage(kind, prompt, referenceId) {
+  const { id } = await json('/studio/images', { kind, prompt, ...(referenceId ? { referenceId } : {}) });
+  return waitImageTask(id);
+}
+
 async function generate(kind) {
   const isProduct = kind === 'product';
   const input = isProduct && android ? $('optimized-product') : $(kind + '-prompt');
@@ -1396,15 +1535,7 @@ async function generate(kind) {
   return act(async () => {
     if (isProduct && product.photos.length >= 6) throw new Error('请先移除一张产品图。');
     const reference = isProduct && catalog.imageEditAI && product.photos.find(photo => !photo.generated);
-    const { id } = await json('/studio/images', { kind, prompt, ...(reference ? { referenceId: reference.id } : {}) });
-    let image;
-    for (let attempt = 0; attempt < 75; attempt += 1) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const result = await api('/studio/images/' + id);
-      if (result.state === 'FAILED') throw new Error(result.error);
-      if (result.state === 'READY') { image = result.image; break; }
-    }
-    if (!image) throw new Error('生图等待超时，请稍后重试。');
+    const image = await generateAndWaitImage(kind, prompt, reference?.id);
     invalidateApproval();
     if (isProduct) {
       product.photos.push(image);
@@ -1459,8 +1590,15 @@ $('save-avatar').onclick = () => act(async () => {
   message(result.saved ? '已加入我的网红库。' : '已取消收藏。', false);
 });
 $('language').onchange = () => { updateAccents(); invalidateApproval(); };
-$('voice').onchange = invalidateApproval;
-$('accent').onchange = invalidateApproval;
+$('voice').onchange = () => {
+  invalidateApproval();
+  if ($('quick-voice')) $('quick-voice').value = $('voice').value;
+};
+$('accent').onchange = () => {
+  invalidateApproval();
+  if ($('quick-accent')) $('quick-accent').value = $('accent').value;
+};
+if ($('preview-voice')) $('preview-voice').onclick = () => { void playVoicePreview($('preview-voice')); };
 $('portrait-authorized').onchange = updateControls;
 $('upload-portrait').onclick = () => $('portrait-file').click();
 $('portrait-file').onchange = event => {
@@ -1814,6 +1952,7 @@ function openJob(id) {
   $('status').textContent = '正在读取进度…';
   $('result').hidden = true;
   $('waiting').hidden = false;
+  if ($('job-retry-reuse')) $('job-retry-reuse').hidden = true;
   setJobLocked(true);
   const delBtn = $('job-delete');
   if (delBtn) {
@@ -1880,12 +2019,14 @@ function openJob(id) {
         setJobLocked(false);
         if (!bound) bindResult(job);
         bound = true;
+        bindRetryReuse(job);
         if (!document.hidden) timer = setTimeout(poll, 15000);
         return;
       }
       if (job.state === 'FAILED') {
         $('waiting').hidden = true;
         setJobLocked(false);
+        bindRetryReuse(job);
         message(job.error);
         return;
       }
@@ -1933,14 +2074,98 @@ $('nav-create').onclick = () => {
 $('nav-templates').onclick = () => { if (!busy && loaded) show('templates'); };
 $('blank-project').onclick = () => { if (loaded) chooseTemplate(); };
 if (android) {
-  $('resume-draft').onclick = $('history-create').onclick = () => { if (loaded && !busy) { useOwnFootage = false; go(0); } };
+  $('history-create').onclick = () => { if (loaded && !busy) { useOwnFootage = false; go(0); } };
   $('draft-primary').onclick = event => { if (loaded && !busy) go(Number(event.currentTarget.dataset.step)); };
   $('job-history').onclick = () => $('nav-history').click();
 }
+function bindRetryReuse(job) {
+  const btn = $('job-retry-reuse');
+  if (!btn) return;
+  const draft = job?.retryDraft;
+  btn.hidden = !draft;
+  if (!draft) return;
+  btn.onclick = () => act(async () => {
+    const matched = draft.templateId ? catalog.templates.find(item => item.id === draft.templateId) : null;
+    if (matched) activeTemplate = matched;
+    if (draft.shop) $('store-form').elements.namedItem('name').value = draft.shop;
+    if (draft.dish) $('product-form').elements.namedItem('name').value = draft.dish;
+    if (draft.detail !== undefined) $('idea').value = draft.detail;
+    if (draft.language && catalog.languages.some(item => item.id === draft.language)) {
+      $('language').value = draft.language;
+      updateAccents(draft.accent || 'standard');
+    }
+    if (draft.voice) $('voice').value = draft.voice;
+    if (draft.accent) $('accent').value = draft.accent;
+    if ($('output-ratio') && (draft.aspectRatio === '9:16' || draft.aspectRatio === '16:9')) {
+      $('output-ratio').value = draft.aspectRatio;
+    }
+    if (draft.templateCopy) {
+      templateCopyDraft = { context: quickCopyContext(), text: draft.templateCopy, storyboard: draft.storyboard || '' };
+    } else if (draft.storyboard) {
+      $('studio-storyboard').value = draft.storyboard;
+    }
+    await saveSettings(activeTemplate, $('voice').value);
+    leaveJob();
+    go(0);
+  }, btn);
+}
+
+function renderWorkCard(job) {
+  const workState = job.state === 'READY' ? 'ready' : job.state === 'FAILED' ? 'failed' : 'processing';
+  const card = document.createElement('button');
+  card.className = 'work-card';
+  card.dataset.workState = job.deliveryHeld ? 'held' : workState;
+  const frame = document.createElement('span');
+  frame.className = 'work-frame';
+  const placeholder = document.createElement('span');
+  placeholder.textContent = job.deliveryHeld ? '预览暂停' : workState === 'ready' ? '暂无缩略图' : workState === 'failed' ? '未生成成片' : '生成处理中';
+  frame.append(placeholder);
+  if (!job.deliveryHeld && job.posterUrl) {
+    const poster = document.createElement('img');
+    poster.alt = '';
+    poster.loading = 'lazy';
+    poster.src = mediaPath(job.posterUrl);
+    poster.onload = () => { placeholder.hidden = true; };
+    poster.onerror = () => { poster.remove(); placeholder.hidden = false; };
+    frame.append(poster);
+  }
+  if (workState === 'ready' && !job.deliveryHeld) {
+    const playIcon = document.createElement('span');
+    playIcon.className = 'work-play';
+    playIcon.setAttribute('aria-hidden', 'true');
+    frame.append(playIcon);
+  }
+  const statusBadge = document.createElement('span');
+  statusBadge.className = 'work-status-badge';
+  const stateLabel = job.deliveryHeld ? '暂停交付' : workState === 'ready' ? '已完成' : workState === 'failed' ? '失败' : '制作中';
+  statusBadge.textContent = [jobGenerationLabel(job), stateLabel].filter(Boolean).join(' · ');
+  const info = document.createElement('span');
+  info.className = 'work-info';
+  const title = document.createElement('strong');
+  title.textContent = job.title;
+  info.append(title);
+  if (workState === 'failed' && job.error) {
+    const errLine = document.createElement('small');
+    errLine.className = 'work-card-meta is-error';
+    errLine.textContent = job.error;
+    info.append(errLine);
+  } else if (job.created) {
+    const dtLine = document.createElement('small');
+    dtLine.className = 'work-card-meta';
+    dtLine.textContent = new Date(job.created).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    info.append(dtLine);
+  }
+  card.append(frame, statusBadge, info);
+  card.onclick = () => openJob(job.id);
+  return card;
+}
+
 $('nav-history').onclick = () => act(async () => {
   show('history');
   const list = $('history-list');
+  const loadMoreBtn = $('history-load-more');
   list.hidden = false;
+  if (loadMoreBtn) loadMoreBtn.hidden = true;
   if (android) {
     $('work-filters').hidden = true;
     $('history-empty').hidden = true;
@@ -1948,71 +2173,54 @@ $('nav-history').onclick = () => act(async () => {
   }
   list.textContent = '正在加载作品…';
   let jobs;
-  try { jobs = await api('/jobs'); }
+  try { jobs = await api('/jobs?limit=31'); }
   catch (error) {
     list.textContent = '';
     throw error;
   }
   list.replaceChildren();
-  if (!jobs.length) {
+  const hasMore = jobs.length > 30;
+  const firstPage = hasMore ? jobs.slice(0, 30) : jobs;
+  if (!firstPage.length) {
     if (android) {
       $('history-empty').hidden = false;
       list.hidden = true;
     } else list.textContent = '还没有作品。';
     return;
   }
-  for (const job of jobs) {
-    const workState = job.state === 'READY' ? 'ready' : job.state === 'FAILED' ? 'failed' : 'processing';
-    const card = document.createElement('button');
-    card.className = 'work-card';
-    card.dataset.workState = job.deliveryHeld ? 'held' : workState;
-    const frame = document.createElement('span');
-    frame.className = 'work-frame';
-    const placeholder = document.createElement('span');
-    placeholder.textContent = job.deliveryHeld ? '预览暂停' : workState === 'ready' ? '暂无缩略图' : workState === 'failed' ? '未生成成片' : '生成处理中';
-    frame.append(placeholder);
-    if (!job.deliveryHeld && job.posterUrl) {
-      const poster = document.createElement('img');
-      poster.alt = '';
-      poster.loading = 'lazy';
-      poster.src = mediaPath(job.posterUrl);
-      poster.onload = () => { placeholder.hidden = true; };
-      poster.onerror = () => { poster.remove(); placeholder.hidden = false; };
-      frame.append(poster);
+  for (const job of firstPage) list.append(renderWorkCard(job));
+  if (loadMoreBtn) {
+    let cursor = firstPage[firstPage.length - 1]?.created;
+    loadMoreBtn.hidden = !hasMore;
+    loadMoreBtn.onclick = () => act(async () => {
+      if (!cursor) { loadMoreBtn.hidden = true; return; }
+      const nextBatch = await api('/jobs?limit=31&before=' + encodeURIComponent(cursor));
+      const more = nextBatch.length > 30;
+      const page = more ? nextBatch.slice(0, 30) : nextBatch;
+      for (const item of page) list.append(renderWorkCard(item));
+      cursor = page[page.length - 1]?.created;
+      loadMoreBtn.hidden = !more || !page.length;
+      if (android) {
+        const active = $('work-filters')?.querySelector('[aria-pressed="true"]')?.dataset.workFilter || 'all';
+        filtersApply(active);
+      }
+    }, loadMoreBtn);
+  }
+  function filtersApply(value, animate = true) {
+    const filters = [...$('work-filters').querySelectorAll('[data-work-filter]')];
+    filters.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.workFilter === value)));
+    syncSegmentLiquid($('work-filters'), animate);
+    for (const card of list.children) {
+      const state = card.dataset.workState === 'held' ? 'ready' : card.dataset.workState;
+      card.hidden = value !== 'all' && state !== value;
     }
-    if (workState === 'ready' && !job.deliveryHeld) {
-      const playIcon = document.createElement('span');
-      playIcon.className = 'work-play';
-      playIcon.setAttribute('aria-hidden', 'true');
-      frame.append(playIcon);
-    }
-    const statusBadge = document.createElement('span');
-    statusBadge.className = 'work-status-badge';
-    const stateLabel = job.deliveryHeld ? '暂停交付' : workState === 'ready' ? '已完成' : workState === 'failed' ? '失败' : '制作中';
-    statusBadge.textContent = [jobGenerationLabel(job), stateLabel].filter(Boolean).join(' · ');
-    const info = document.createElement('span');
-    info.className = 'work-info';
-    const title = document.createElement('strong');
-    title.textContent = job.title;
-    info.append(title);
-    card.append(frame, statusBadge, info);
-    card.onclick = () => openJob(job.id);
-    list.append(card);
+    $('history-filter-empty').hidden = Array.from(list.children).some(card => !card.hidden);
   }
   if (android) {
     const filters = [...$('work-filters').querySelectorAll('[data-work-filter]')];
     $('work-filters').hidden = false;
-    function filterWorks(value, animate = true) {
-      filters.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.workFilter === value)));
-      syncSegmentLiquid($('work-filters'), animate);
-      for (const card of list.children) {
-        const state = card.dataset.workState === 'held' ? 'ready' : card.dataset.workState;
-        card.hidden = value !== 'all' && state !== value;
-      }
-      $('history-filter-empty').hidden = Array.from(list.children).some(card => !card.hidden);
-    }
-    filters.forEach(button => { button.onclick = () => filterWorks(button.dataset.workFilter, true); });
-    filterWorks('all', false);
+    filters.forEach(button => { button.onclick = () => filtersApply(button.dataset.workFilter, true); });
+    filtersApply('all', false);
   }
 });
 $('next').onclick = () => {
@@ -2681,6 +2889,29 @@ function initQuickStudio() {
   $('quick-env-camera').onclick = () => { if (!busy) $('camera-files').click(); };
   $('quick-prod-album').onclick = () => { if (!busy) $('product-files').click(); };
   $('quick-prod-camera').onclick = () => { if (!busy) $('product-camera-files').click(); };
+  if ($('quick-prod-ai')) {
+    $('quick-prod-ai').onclick = () => {
+      if (busy) return;
+      if (window.StellarAccountAssets?.openCurrentProductAi) window.StellarAccountAssets.openCurrentProductAi();
+    };
+  }
+  if ($('quick-voice')) {
+    $('quick-voice').onchange = () => {
+      $('voice').value = $('quick-voice').value;
+      invalidateApproval();
+      void saveSettings(activeTemplate, $('voice').value);
+    };
+  }
+  if ($('quick-accent')) {
+    $('quick-accent').onchange = () => {
+      $('accent').value = $('quick-accent').value;
+      invalidateApproval();
+      void saveSettings(activeTemplate, $('voice').value);
+    };
+  }
+  if ($('quick-voice-preview')) {
+    $('quick-voice-preview').onclick = () => { void playVoicePreview($('quick-voice-preview')); };
+  }
   document.querySelectorAll('[data-host-scope]').forEach(btn => {
     btn.onclick = () => {
       if (busy) return;
@@ -2694,14 +2925,21 @@ function initQuickStudio() {
     const storyboard = $('studio-storyboard');
     if (activeTemplate?.id) {
       const prev = currentTemplateCopy();
+      let composed = prev?.storyboard || '';
+      if (!text.trim()) {
+        composed = '';
+      } else {
+        try { composed = composeStoryboardFromCopy(text, composed); } catch {}
+      }
       templateCopyDraft = {
         ...(prev?.visualCue ? { visualCue: prev.visualCue } : {}),
         ...(prev?.shotDirections ? { shotDirections: prev.shotDirections } : {}),
-        context: quickCopyContext(), text, storyboard: text.trim()
-          ? composeStoryboardFromCopy(text, prev?.storyboard || '') : '',
+        context: quickCopyContext(), text, storyboard: composed,
       };
+    } else if (!text.trim()) {
+      storyboard.value = '';
     } else {
-      storyboard.value = text.trim() ? composeStoryboardFromCopy(text, storyboard.value) : '';
+      try { storyboard.value = composeStoryboardFromCopy(text, storyboard.value); } catch {}
     }
     const counter = $('quick-copy-count');
     if (counter) counter.textContent = `${text.length} / 192`;
@@ -2722,20 +2960,33 @@ function initQuickStudio() {
       window.StellarAccountAssets.openHosts();
     }
   };
+  let quickBasicsSaveTimer = null;
+  const scheduleQuickBasicsSave = () => {
+    clearTimeout(quickBasicsSaveTimer);
+    quickBasicsSaveTimer = setTimeout(() => {
+      const shopName = $('quick-shop-name').value.trim();
+      const dishName = $('quick-dish-name').value.trim();
+      const userIdea = $('quick-idea').value.trim();
+      void persistQuickBasics(shopName, dishName, userIdea).catch(() => {});
+    }, 400);
+  };
   $('quick-shop-name').oninput = event => {
     $('store-form').elements.namedItem('name').value = event.target.value;
     invalidateApproval();
     syncQuickStudio();
+    scheduleQuickBasicsSave();
   };
   $('quick-dish-name').oninput = event => {
     $('product-form').elements.namedItem('name').value = event.target.value;
     invalidateApproval();
     syncQuickStudio();
+    scheduleQuickBasicsSave();
   };
   $('quick-idea').oninput = event => {
     $('idea').value = event.target.value;
     invalidateApproval();
     if (activeTemplate?.id) syncQuickStudio();
+    scheduleQuickBasicsSave();
   };
   document.querySelectorAll('[data-quick-ratio]').forEach(btn => {
     btn.onclick = () => {
@@ -2881,6 +3132,8 @@ function renderQuickPresetDialog() {
   body.append(list);
 }
 
+let openPhotoLightbox = null;
+
 function initAccountAssetLibraries() {
   const storeSheet = $('android-store-sheet');
   const hostsSheet = $('android-hosts-sheet');
@@ -2931,6 +3184,7 @@ function initAccountAssetLibraries() {
   let creatorTab = 'upload';
   let sheetHostSelectedId = '';
   let editingHostId = '';
+  const pendingHosts = [];
 
   const ownAvatars = () => catalog.avatars.filter(avatar => !avatar.id.startsWith('host-'));
 
@@ -3227,6 +3481,8 @@ function initAccountAssetLibraries() {
     }
     prodNameInput.value = editProduct.name;
     prodDetailInput.value = editProduct.detail;
+    if ($('sheet-product-ai-prompt')) $('sheet-product-ai-prompt').value = editProduct.name ? `${editProduct.name}${editProduct.detail ? '，' + editProduct.detail : ''}` : '';
+    setBoxStatus($('sheet-product-ai-status'));
     setBoxStatus(prodStatus);
     renderProductEditorFilm();
     if (storeEditor) storeEditor.hidden = true;
@@ -3469,6 +3725,50 @@ function initAccountAssetLibraries() {
   $('sheet-product-cam-btn').onclick = () => prodCamera.click();
   prodFiles.onchange = e => { const list = e.target.files; uploadSheetProductPhotos(list, $('sheet-product-album')); e.target.value = ''; };
   prodCamera.onchange = e => { const list = e.target.files; uploadSheetProductPhotos(list, $('sheet-product-cam-btn')); e.target.value = ''; };
+  if ($('sheet-product-optimize')) {
+    $('sheet-product-optimize').onclick = async () => {
+      const promptInput = $('sheet-product-ai-prompt');
+      const aiStatus = $('sheet-product-ai-status');
+      const desc = promptInput?.value.trim() || [prodNameInput.value.trim(), prodDetailInput.value.trim()].filter(Boolean).join('，');
+      if (!desc) return setBoxStatus(aiStatus, '请先输入菜品或产品描述。', true);
+      const btn = $('sheet-product-optimize');
+      btn.disabled = true;
+      setBoxStatus(aiStatus, '正在润色商品绘图描述…');
+      try {
+        const result = await json('/android/product-prompt', { description: desc });
+        if (result?.prompt) promptInput.value = result.prompt;
+        setBoxStatus(aiStatus, '描述已优化，点击「生成产品图」即可生成。');
+      } catch (error) {
+        setBoxStatus(aiStatus, error.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+  if ($('sheet-product-generate')) {
+    $('sheet-product-generate').onclick = async () => {
+      const promptInput = $('sheet-product-ai-prompt');
+      const aiStatus = $('sheet-product-ai-status');
+      const prompt = promptInput?.value.trim() || [prodNameInput.value.trim(), prodDetailInput.value.trim()].filter(Boolean).join('，');
+      if (!prompt) return setBoxStatus(aiStatus, '请先输入菜品描述或点润色。', true);
+      if (!catalog.imageAI) return setBoxStatus(aiStatus, '请先在「我的」登录/开通出片服务后使用 AI 生图。', true);
+      if (editProduct.photos.length >= 6) return setBoxStatus(aiStatus, '每份产品最多保存 6 张图，请先移除一张。', true);
+      const btn = $('sheet-product-generate');
+      btn.disabled = true;
+      setBoxStatus(aiStatus, 'AI 正在生成菜品示意图，请稍候…');
+      try {
+        const ref = catalog.imageEditAI ? editProduct.photos.find(photo => !photo.generated) : null;
+        const image = await generateAndWaitImage('product', prompt, ref?.id);
+        editProduct.photos.push(image);
+        renderProductEditorFilm();
+        setBoxStatus(aiStatus, '已生成并加入下方产品图片，点「保存产品」即可生效。');
+      } catch (error) {
+        setBoxStatus(aiStatus, error.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
 
   prodEditor.onsubmit = async event => {
     event.preventDefault();
@@ -3522,9 +3822,32 @@ function initAccountAssetLibraries() {
     setBoxStatus(hostStatus);
   }
 
+  function syncSheetHostSelection(mine) {
+    hostsGrid.querySelectorAll('.account-host-card[data-host-id]').forEach(cardEl => {
+      const selected = cardEl.dataset.hostId === sheetHostSelectedId;
+      cardEl.classList.toggle('is-selected', selected);
+      const btn = cardEl.querySelector('.account-host-select');
+      if (btn) btn.setAttribute('aria-pressed', String(selected));
+      const tagEl = cardEl.querySelector('.account-host-tag');
+      if (tagEl) {
+        tagEl.classList.toggle('is-selected', selected);
+        tagEl.hidden = !selected;
+        tagEl.textContent = '✓ 已选用';
+      }
+    });
+    const active = mine.find(item => item.id === sheetHostSelectedId);
+    if (active) {
+      hostDockThumb.src = mediaPath(active.url);
+      hostDockName.textContent = active.name || '我的出镜形象';
+      hostDock.hidden = false;
+    } else {
+      hostDock.hidden = true;
+    }
+  }
+
   function renderSheetHosts() {
     const mine = ownAvatars();
-    if (hostsBadge) hostsBadge.textContent = `${mine.length} 个`;
+    if (hostsBadge) hostsBadge.textContent = `${mine.length + pendingHosts.length} 个`;
     if (sheetHostSelectedId && !mine.some(item => item.id === sheetHostSelectedId)) {
       sheetHostSelectedId = '';
     }
@@ -3536,7 +3859,7 @@ function initAccountAssetLibraries() {
     }
 
     hostsGrid.replaceChildren();
-    if (!mine.length) {
+    if (!mine.length && !pendingHosts.length) {
       hostDock.hidden = true;
       hostsGrid.append(buildEmptyCard(
         '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c.8-3.2 3.3-4.8 6.5-4.8s5.7 1.6 6.5 4.8"/>',
@@ -3548,10 +3871,63 @@ function initAccountAssetLibraries() {
       return;
     }
 
+    for (const task of pendingHosts) {
+      const failed = task.state === 'FAILED';
+      const card = document.createElement('article');
+      card.className = 'account-host-card ' + (failed ? 'is-failed' : 'is-pending');
+      card.setAttribute('aria-live', 'polite');
+
+      const frame = document.createElement('div');
+      frame.className = 'account-host-portrait is-pending-frame';
+
+      const statusIndicator = document.createElement('div');
+      statusIndicator.className = 'account-host-pending-center';
+      if (failed) {
+        statusIndicator.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg><span>生成失败</span>';
+      } else {
+        statusIndicator.innerHTML = '<span class="host-pending-spinner" aria-hidden="true"></span><span>正在生成…</span>';
+      }
+      frame.append(statusIndicator);
+
+      const tag = document.createElement('span');
+      tag.className = 'account-host-tag ' + (failed ? 'is-failed' : 'is-pending');
+      tag.textContent = failed ? '失败' : '生成中';
+      frame.append(tag);
+
+      const meta = document.createElement('div');
+      meta.className = 'account-host-meta';
+      const copy = document.createElement('div');
+      copy.className = 'account-host-copy';
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = failed ? '未能完成定制' : 'AI 形象生成中';
+      const descEl = document.createElement('span');
+      descEl.textContent = failed ? (task.error || '请稍后重试') : (task.prompt || '正在绘制专属形象');
+      copy.append(nameEl, descEl);
+      meta.append(copy);
+      card.append(frame, meta);
+
+      if (failed) {
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'account-host-edit-btn';
+        dismissBtn.textContent = '移除';
+        dismissBtn.onclick = () => {
+          const idx = pendingHosts.indexOf(task);
+          if (idx >= 0) pendingHosts.splice(idx, 1);
+          renderSheetHosts();
+        };
+        card.append(dismissBtn);
+      }
+
+      hostsGrid.append(card);
+    }
+
     for (const person of mine) {
       const isSelected = person.id === sheetHostSelectedId;
       const card = document.createElement('article');
       card.className = 'account-host-card' + (isSelected ? ' is-selected' : '');
+      card.dataset.hostId = person.id;
+      card.dataset.generated = person.generated ? '1' : '0';
 
       const selectBtn = document.createElement('button');
       selectBtn.type = 'button';
@@ -3568,36 +3944,61 @@ function initAccountAssetLibraries() {
 
       const tag = document.createElement('span');
       tag.className = 'account-host-tag' + (isSelected ? ' is-selected' : '');
-      tag.textContent = isSelected ? '已选用' : (person.generated ? 'AI 生成' : '本机上传');
+      tag.hidden = !isSelected;
+      tag.textContent = '✓ 已选用';
       frame.append(tag);
-      selectBtn.append(frame);
-      selectBtn.onclick = () => {
-        sheetHostSelectedId = person.id;
-        renderSheetHosts();
-      };
 
-      const meta = document.createElement('div');
-      meta.className = 'account-host-meta';
+      const mediaWrap = document.createElement('div');
+      mediaWrap.className = 'account-host-media';
+      selectBtn.append(frame);
+
+      const choosePerson = () => {
+        if (sheetHostSelectedId === person.id) return;
+        sheetHostSelectedId = person.id;
+        syncSheetHostSelection(mine);
+      };
+      selectBtn.onclick = choosePerson;
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'account-host-meta-row';
+
+      const metaBtn = document.createElement('button');
+      metaBtn.type = 'button';
+      metaBtn.className = 'account-host-meta';
+      metaBtn.setAttribute('aria-label', '选择 ' + (person.name || '我的出镜形象'));
       const copy = document.createElement('div');
       copy.className = 'account-host-copy';
       const nameEl = document.createElement('strong');
       nameEl.textContent = person.name || '我的出镜形象';
       const descEl = document.createElement('span');
-      descEl.textContent = person.description || (person.generated ? 'AI 定制专属形象' : '已获授权出镜照');
+      descEl.textContent = person.description || (person.generated ? 'AI 定制形象' : '本机照片');
       copy.append(nameEl, descEl);
+      metaBtn.append(copy);
+      metaBtn.onclick = choosePerson;
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
-      editBtn.className = 'account-host-edit-btn';
-      editBtn.textContent = '编辑';
+      editBtn.className = 'account-host-edit-icon';
       editBtn.setAttribute('aria-label', '编辑 ' + (person.name || '我的出镜形象'));
+      editBtn.textContent = '编辑';
       editBtn.onclick = event => {
         event.stopPropagation();
         openHostEditDialog(person);
       };
 
-      meta.append(copy, editBtn);
-      card.append(selectBtn, meta);
+      const zoomBtn = document.createElement('button');
+      zoomBtn.type = 'button';
+      zoomBtn.className = 'account-host-zoom-btn';
+      zoomBtn.setAttribute('aria-label', '全屏查看 ' + (person.name || '我的出镜形象'));
+      zoomBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+      zoomBtn.onclick = event => {
+        event.stopPropagation();
+        openPhotoLightbox?.(img);
+      };
+
+      mediaWrap.append(selectBtn, zoomBtn);
+      metaRow.append(metaBtn, editBtn);
+      card.append(mediaWrap, metaRow);
       hostsGrid.append(card);
     }
 
@@ -3683,12 +4084,18 @@ function initAccountAssetLibraries() {
   hostsSheet.querySelectorAll('[data-host-creator-tab]').forEach(btn => {
     btn.onclick = () => switchCreatorTab(btn.dataset.hostCreatorTab);
   });
-  hostsSheet.querySelectorAll('[data-host-preset]').forEach(chip => {
+  const chips = hostsSheet.querySelectorAll('[data-host-preset]');
+  chips.forEach(chip => {
     chip.onclick = () => {
+      chips.forEach(item => item.classList.toggle('is-active', item === chip));
       hostPromptInput.value = chip.dataset.hostPreset || '';
       hostPromptInput.focus();
     };
   });
+  hostPromptInput.oninput = () => {
+    const val = hostPromptInput.value;
+    chips.forEach(item => item.classList.toggle('is-active', item.dataset.hostPreset === val));
+  };
 
   $('hosts-sheet-close').onclick = () => {
     hostsSheet.close();
@@ -3730,38 +4137,44 @@ function initAccountAssetLibraries() {
     }
   };
 
+  let hostGenerateSubmitting = false;
   $('sheet-host-generate-btn').onclick = async () => {
+    if (hostGenerateSubmitting) return;
     const prompt = hostPromptInput.value.trim();
     if (!prompt) return setBoxStatus(hostStatus, '请先输入或点选上方的形象描述。', true);
     if (!catalog.imageAI) {
       return setBoxStatus(hostStatus, '当前体验环境未接入 AI 生图服务，请先在「我的」登录/接入出片服务。', true);
     }
-    const genBtn = $('sheet-host-generate-btn');
-    genBtn.disabled = true;
-    setBoxStatus(hostStatus, 'AI 正在为你定制专属网红形象，请稍候…');
+    setBoxStatus(hostStatus);
+    hostGenerateSubmitting = true;
+    let task;
     try {
       const { id } = await json('/studio/images', { kind: 'avatar', prompt });
-      let image;
-      for (let attempt = 0; attempt < 75; attempt += 1) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        const result = await api('/studio/images/' + id);
-        if (result.state === 'FAILED') throw new Error(result.error);
-        if (result.state === 'READY') { image = result.image; break; }
-      }
-      if (!image) throw new Error('生图等待超时，请稍后重试。');
+      task = { id, prompt, state: 'WORKING', created: Date.now() };
+      pendingHosts.unshift(task);
+      renderSheetHosts();
+    } catch (error) {
+      setBoxStatus(hostStatus, error.message, true);
+      hostGenerateSubmitting = false;
+      return;
+    }
+    hostGenerateSubmitting = false;
+    try {
+      const image = await waitImageTask(task.id);
+      const idx = pendingHosts.indexOf(task);
+      if (idx >= 0) pendingHosts.splice(idx, 1);
       catalog = await api('/studio');
       avatarId = image.id;
       sheetHostSelectedId = image.id;
-      hostPromptInput.value = '';
       invalidateApproval();
       renderAvatars();
       syncAccountAssetCounts();
       renderSheetHosts();
-      setBoxStatus(hostStatus, '已生成并添加到你的网红库。');
+      syncQuickStudio();
     } catch (error) {
-      setBoxStatus(hostStatus, error.message, true);
-    } finally {
-      genBtn.disabled = false;
+      task.state = 'FAILED';
+      task.error = error?.message || '生成失败';
+      renderSheetHosts();
     }
   };
 
@@ -3821,6 +4234,15 @@ function initAccountAssetLibraries() {
     selectStorePreset,
     openProducts() {
       this.openStore();
+    },
+    openCurrentProductAi() {
+      const activePreset = (catalog.storePresets || []).find(item => item.id === catalog.activeStoreId) || (catalog.storePresets || [])[0] || null;
+      const activeProd = catalog.products.find(row => row.id === product?.id) || catalog.products[0] || null;
+      this.openStore();
+      if (activePreset) openStoreEditor(activePreset);
+      else if (catalog.store?.name) openStoreEditor({ id: '__active__', name: catalog.store.name, address: catalog.store.address, intro: catalog.store.intro, environment: catalog.environment });
+      openProductEditor(activeProd);
+      setTimeout(() => { $('sheet-product-ai-prompt')?.focus(); }, 60);
     },
     openHosts(tab = 'upload') {
       switchCreatorTab(tab === 'ai' ? 'ai' : 'upload');
@@ -3929,6 +4351,10 @@ async function init() {
     $('language').value = draft.language || 'zh';
     $('voice').replaceChildren(...catalog.voices.map(voice => new Option(voice.name, voice.id)));
     $('voice').value = settings.voice || 'natural';
+    if ($('quick-voice')) {
+      $('quick-voice').replaceChildren(...catalog.voices.map(voice => new Option(voice.name, voice.id)));
+      $('quick-voice').value = $('voice').value;
+    }
     updateAccents(settings.accent);
     $('idea').value = draft.idea || '';
     if (android && activeTemplate?.id && draft.quickFacts?.productId === product.id) {
@@ -3946,6 +4372,7 @@ async function init() {
       initQuickStudio();
       syncQuickStudio();
       initAccountAssetLibraries();
+      initImageLightbox();
       initPromoBanner();
       initAppNavLiquid();
     }
@@ -3960,5 +4387,121 @@ async function init() {
     else if (!android && activeTemplate) go(0);
     else show('templates');
   });
+}
+
+function initImageLightbox() {
+  const dlg = $('android-image-lightbox');
+  const previewImg = $('lightbox-image');
+  const captionEl = $('lightbox-caption');
+  const closeBtn = $('lightbox-close');
+  const canvasEl = $('lightbox-canvas');
+  if (!dlg || !previewImg) return;
+  const tapOpenSelectors = [
+    '.shot img',
+    '#host-edit-preview',
+    '#hosts-dock-thumb',
+  ].join(',');
+  const cardSelectors = [
+    '.account-host-portrait img',
+    '.quick-avatar-item img',
+    '.avatar-option img',
+    '.asset-store-thumb img',
+    '.asset-prod-thumb img',
+  ].join(',');
+  const allSelectors = `${tapOpenSelectors}, ${cardSelectors}`;
+
+  let lastOpenedAt = 0;
+  function openPhoto(img) {
+    if (!img || !img.src) return;
+    const now = Date.now();
+    if (now - lastOpenedAt < 250) return;
+    lastOpenedAt = now;
+    const card = img.closest('.account-host-card, .quick-avatar-item, .avatar-option');
+    const title = card?.querySelector('strong, .quick-avatar-name')?.textContent?.trim()
+      || img.alt?.trim()
+      || '照片预览';
+    previewImg.src = img.currentSrc || img.src;
+    previewImg.alt = title;
+    if (captionEl) captionEl.textContent = title;
+    if (!dlg.open) dlg.showModal();
+  }
+  openPhotoLightbox = openPhoto;
+
+  // Single-tap pure preview photos directly; keep long-press + double-tap on selectable cards.
+  let suppressNextClick = false;
+  let longPressTimer = 0;
+  let pressOrigin = null;
+
+  document.addEventListener('pointerdown', event => {
+    if (event.button && event.button !== 0) return;
+    const img = event.target?.closest?.(cardSelectors);
+    if (!img) return;
+    clearTimeout(longPressTimer);
+    pressOrigin = { x: event.clientX, y: event.clientY, img };
+    longPressTimer = setTimeout(() => {
+      suppressNextClick = true;
+      setTimeout(() => { suppressNextClick = false; }, 350);
+      openPhoto(img);
+    }, 420);
+  });
+
+  document.addEventListener('pointermove', event => {
+    if (!pressOrigin) return;
+    if (Math.hypot(event.clientX - pressOrigin.x, event.clientY - pressOrigin.y) > 8) {
+      clearTimeout(longPressTimer);
+      pressOrigin = null;
+    }
+  });
+  const clearPress = () => {
+    clearTimeout(longPressTimer);
+    pressOrigin = null;
+  };
+  document.addEventListener('pointerup', clearPress);
+  document.addEventListener('pointercancel', clearPress);
+
+  document.addEventListener('dblclick', event => {
+    const img = event.target?.closest?.(allSelectors);
+    if (!img) return;
+    event.preventDefault();
+    openPhoto(img);
+  });
+
+  let lastSrc = '';
+  let lastAt = 0;
+  function checkClickOrDouble(img, event, singleTapAllowed) {
+    if (suppressNextClick && event.type === 'click') {
+      suppressNextClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (singleTapAllowed) {
+      event.preventDefault();
+      openPhoto(img);
+      return;
+    }
+    const src = img.currentSrc || img.src;
+    if (!src) return;
+    const now = Date.now();
+    if (lastSrc === src && now - lastAt < 380) {
+      lastSrc = '';
+      lastAt = 0;
+      event.preventDefault();
+      openPhoto(img);
+      return;
+    }
+    lastSrc = src;
+    lastAt = now;
+  }
+  document.addEventListener('click', event => {
+    const pureImg = event.target?.closest?.(tapOpenSelectors);
+    if (pureImg) { checkClickOrDouble(pureImg, event, true); return; }
+    const cardImg = event.target?.closest?.(cardSelectors);
+    if (cardImg) checkClickOrDouble(cardImg, event, false);
+  }, true);
+
+  if (closeBtn) closeBtn.onclick = () => dlg.close();
+  if (canvasEl) canvasEl.onclick = () => dlg.close();
+  dlg.onclick = event => { if (event.target === dlg) dlg.close(); };
 }
 init();

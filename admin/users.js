@@ -30,9 +30,26 @@ function userList(data,params) {
 }
 function ledger(history,plans) {
   const rows=history.items.map(row=>`<tr><td><strong>${e(names[row.action] || row.action)}</strong><small class="subline">${date(row.created)}</small></td><td>${idText(row.reference)}</td>
-    <td>${row.delta!=null?e((row.delta>0?'+':'')+row.delta+' 分，结余 '+row.balance):'—'}${row.plan?`<small class="subline">${e(plans[row.plan]?.label || row.plan)} · ${row.action==='membership.revoke'?'结束于':'到期'} ${date(row.nextUntil)}</small>`:''}</td>
+    <td>${row.delta!=null?e((row.delta>0?'+':'')+row.delta+' 分（累计入账 '+row.balance+' 分）'):'—'}${row.plan?`<small class="subline">${e(plans[row.plan]?.label || row.plan)} · ${row.action==='membership.revoke'?'结束于':'到期'} ${date(row.nextUntil)}</small>`:''}</td>
     <td>${e(row.actor)}<small class="subline reason">${e(row.reason)}</small></td></tr>`).join('');
   return (rows?`<div class="table-scroll" tabindex="0" role="region" aria-label="账户变动"><table><thead><tr><th>操作 / 时间</th><th>业务单号</th><th>权益变动</th><th>经办人 / 原因</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">尚无账户调整单据。</p>')+footer(history,'data-ledger-page');
+}
+function usageHistory(items = []) {
+  const usageKinds = { video: 'AI 视频', image: 'AI 生图' };
+  const usageStates = { READY: ['已扣减', 'good'], FAILED: ['失败已退还', ''] };
+  const rows = items.map(row => {
+    const [stLabel, stTone] = usageStates[row.state] || ['冻结中', 'wait'];
+    return `<tr>
+      <td><a class="record-link" href="${e(href('jobs',{},row.id))}">${e(row.title || '生成任务')}</a><small class="subline">${e(usageKinds[row.kind] || row.kind)} · ${date(row.created)}</small></td>
+      <td class="record-number">${row.currency === 'points'
+        ? (row.state === 'FAILED' ? e(`已退还（原 ${points.format(row.amount)} 分）`) : e('-' + points.format(row.amount) + ' 积分'))
+        : e('¥' + ((row.amount || 0) / 100).toFixed(2))}</td>
+      <td>${badge(stLabel, stTone)}</td>
+    </tr>`;
+  }).join('');
+  return rows
+    ? `<div class="table-scroll" tabindex="0" role="region" aria-label="生成消费流水"><table><thead><tr><th>任务 / 时间</th><th class="record-number">消耗额度</th><th>计费状态</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<p class="empty">尚无视频或生图积分消耗记录。</p>';
 }
 function manageForm(user,plans) {
   const available={'points.credit':names['points.credit'],'points.debit':names['points.debit'],'membership.grant':names['membership.grant']};
@@ -51,9 +68,10 @@ function facts(user,canWrite) {
   const entries=[['用户编号',idText(user.owner)],['联系手机',e(user.contactMasked || '未提供')],['首次登录记录',date(user.firstLogin)],['最近登录',date(user.lastLogin)]];
   const reveal=user.contactMasked && canWrite?`<details id="contact-reveal"><summary>查看完整联系方式</summary><form class="case-form">${field('查看原因','<textarea name="reason" maxlength="200" required placeholder="填写联系该用户的业务原因"></textarea>')}
     ${errorBox}${button('记录原因并查看','submit','secondary')}<output class="reason" hidden></output></form></details>`:'';
+  const stats = `累计 ${points.format(user.earnedPoints ?? user.points)} · 冻结 ${points.format(user.heldPoints ?? 0)} · 已用 ${points.format(user.spentPoints ?? 0)}`;
   return `<section class="panel account-profile"><div class="section-head"><h2>${e(user.storeName || '用户 '+user.owner.slice(-6))}</h2>${badge(user.banned?'已封禁':'正常账户',user.banned?'bad':'good')}</div>
-    <dl class="account-balances"><div><dt>积分余额</dt><dd>${points.format(user.points)} <small>分</small></dd></div><div><dt>会员权益</dt><dd>${e(member(user))}</dd>${user.memberUntil?`<small>${user.memberActive?'到期':'结束'} · ${date(user.memberUntil)}</small>`:''}</div></dl><dl class="facts">${entries.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-    <div class="section-body">${user.contactSource?'<p class="hint">'+e(user.contactSource)+' · '+date(user.contactChanged)+'</p>':''}${reveal}
+    <dl class="account-balances"><div><dt>可用积分余额</dt><dd>${points.format(user.points)} <small>分</small></dd><small>${e(stats)}</small></div><div><dt>会员权益</dt><dd>${e(member(user))}</dd>${user.memberUntil?`<small>${user.memberActive?'到期':'结束'} · ${date(user.memberUntil)}</small>`:''}</div></dl><dl class="facts">${entries.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <div class="section-body">${user.contactSource?'<p class="hint">'+e(user.contactSource)+(user.contactChanged?' · '+date(user.contactChanged):'')+'</p>':''}${reveal}
     <p><a class="text-link" href="${e(href('jobs',{q:user.owner}))}">查看任务</a>　<a class="text-link" href="${e(href('orders',{q:user.owner}))}">查看订单</a></p></div></section>`;
 }
 function showError(form, message) {
@@ -76,6 +94,7 @@ export function renderUsers({id,params,data,content,api,session,notify,reload,si
   }
   const user=data.item,canWrite=session.administrator.role==='admin';
   content.innerHTML=`<a class="text-link back" href="${url('',params)}">返回用户列表</a>${facts(user,canWrite)}${canWrite?manageForm(user,data.plans):''}
+    <section class="panel"><div class="section-head"><h2>生成消费流水（最近 20 条）</h2></div><div id="user-usage">${usageHistory(data.usage)}</div></section>
     <section class="panel"><div class="section-head"><h2>权益与账户变动</h2></div><div id="user-ledger">${ledger(data.history,data.plans)}</div></section>`;
   const base='users/'+encodeURIComponent(id);
   const ledgerBox=content.querySelector('#user-ledger');

@@ -3,13 +3,14 @@ const multer = require('multer');
 const { resolve } = require('node:path');
 const { existsSync, mkdirSync } = require('node:fs');
 const { readFile, writeFile, rm } = require('node:fs/promises');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash, randomInt, randomUUID, timingSafeEqual } = require('node:crypto');
 const { channel } = require('node:diagnostics_channel');
 const config = require('./config');
-const { sign, verify, login, androidLogin, assetUrl } = require('./auth');
+const { sign, verify, login, androidLogin, assetUrl, ownerForPhone } = require('./auth');
 const { db, transaction } = require('./db');
 const providers = require('./providers');
 const media = require('./render');
+const { runMediaCleanup } = require('./cleanup');
 const { normalizeAlbumImage } = require('./album');
 const { storyboardText, storyboardSpeech, storyboardVisuals, defaultPresenterCopy } = require('./creative-text');
 const { generationPlan } = require('./template-generation');
@@ -17,7 +18,7 @@ const catalog = require('./catalog');
 const { findTemplate } = require('./templates');
 const dianping = require('./dianping');
 const { createPayment, mountPaymentNotifications, mountPaymentAccount, TERMS } = require('./alipay');
-const { RATES, VIDEO_FEN, PAID_VIDEO_SECONDS } = require('./wallet-usage');
+const { createPointsUsage, initPointsTables, resolveBilling, RATES, VIDEO_FEN, TEMPLATE_VIDEO_FEN, POINTS_RATES, PAID_VIDEO_SECONDS, pointsCost } = require('./wallet-usage');
 const { createAdminAuth, requireAdministrator } = require('./admin-auth');
 const { createAdminOperations } = require('./admin-operations');
 const { createServiceControls, generationPaused, paymentPaused } = require('./admin-controls');
@@ -25,6 +26,7 @@ const { createDeliveryControls } = require('./admin-delivery');
 const { createStaffDirectory } = require('./admin-staff');
 const { createAdminUsers } = require('./admin-users');
 const { createAdminProviders } = require('./admin-providers');
+const { createCommerce, initCommerceTables } = require('./commerce');
 
 const controls = createServiceControls(db);
 const delivery = createDeliveryControls(db);
@@ -65,9 +67,17 @@ const androidCapabilities = (owner) => ({
     imageFen: RATES.image, videoFen: config.apimart?.duration === PAID_VIDEO_SECONDS ? RATES.video : null, videoPrices: VIDEO_FEN,
     presenterVideoFen: config.apimart ? VIDEO_FEN[PAID_VIDEO_SECONDS] : null,
   } : null,
+  templatePrices: alipay?.billing(owner) && config.apimart ? TEMPLATE_VIDEO_FEN : null,
+  pointsBilling: {
+    enabled: process.env.POINTS_BILLING === '1' || pointsUsage.balance(owner).earnedPoints > 0,
+    imagePoints: POINTS_RATES.image,
+    videoPrices: POINTS_RATES.video,
+    defaultVideoPoints: pointsCost('video', config.apimart?.duration ?? PAID_VIDEO_SECONDS),
+  },
   alipayRecharge: alipay?.permitted(owner)
     ? { enabled: true, acceptingNewOrders: controls.enabled('payment'), amountFen: alipay.amountFen, termsVersion: TERMS }
     : { enabled: false },
+  commerce: { wallet: Boolean(alipay?.billing(owner)), sandbox: !config.live },
 });
 
 function channelAvailability() {
@@ -77,19 +87,26 @@ function channelAvailability() {
     '脚本文案'].filter(Boolean);
   return {
     generation: { available: generation.length > 0, description: generation.join('、') + (config.live ? '；正式视频生成未开放' : '') },
-    payment: { available: preview || Boolean(alipay), description: preview ? '仅模拟订单，无实际收款' :
-      alipay ? '支付宝充值，仅已开通钱包的商家可用' : '收款渠道未配置或当前运行模式不支持' },
+    payment: { available: preview || Boolean(alipay) || config.android, description: preview ? '仅模拟订单，无实际收款' :
+      alipay ? '支付宝充值，仅已开通钱包的商家可用' :
+      config.android ? '会员套餐与积分包自助充值已就绪（非现金钱包模式）' : '收款渠道未配置或当前运行模式不支持' },
   };
 }
 
+initPointsTables(db);
+initCommerceTables(db);
+const requireWrite = (req, res, next) => ['operator', 'admin'].includes(req.admin?.role)
+  ? next() : problem(res, 403, '此账号没有运营处置权限。');
 const operations = createAdminOperations({
-  db, transaction, jobPath: media.jobPath, assetsPath: media.assetsPath,
-  requireWrite: (req, res, next) => ['operator', 'admin'].includes(req.admin?.role)
-    ? next() : problem(res, 403, '此账号没有运营处置权限。'),
+  db, transaction, jobPath: media.jobPath, assetsPath: media.assetsPath, requireWrite, requireAdministrator,
 });
 const management = { db, transaction, config, recordAudit:operations.recordAudit, requireAdministrator };
 const staff = createStaffDirectory(management);
-const users = createAdminUsers({ ...management, secret:config.secret });
+const pointsUsageRef = { current: null };
+const users = createAdminUsers({ ...management, requireWrite, secret:config.secret, pointsUsage: { balance: owner => pointsUsageRef.current.balance(owner) } });
+const pointsUsage = createPointsUsage(db);
+pointsUsageRef.current = pointsUsage;
+const commerce = createCommerce({ db, transaction, config, alipay, users, allowNewOrders: () => controls.enabled('payment') });
 const providerSettings = createAdminProviders(management);
 channel('tandian.apimart.transportFailure').subscribe(() => {
   try { operations.health.recordUpstreamError(); }
@@ -111,7 +128,31 @@ app.use('/admin', express.static(resolve(__dirname, '../admin'), { cacheControl:
 mountPaymentNotifications(app, alipay);
 app.get('/api/health', (_req, res) => res.json({ mode: config.mode }));
 app.use('/template-media', express.static(resolve(__dirname, 'template-media')));
+const rateBuckets = new Map();
+function allowRate(name, ip, max, windowMs) {
+  const now = Date.now();
+  let map = rateBuckets.get(name);
+  if (!map) { map = new Map(); rateBuckets.set(name, map); }
+  if (map.size >= 10000) {
+    for (const [k, v] of map) if (v.resetAt <= now) map.delete(k);
+    if (map.size >= 10000) return false;
+  }
+  const entry = map.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    map.set(ip, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= max) return false;
+  entry.count += 1;
+  return true;
+}
+function clientIp(req) {
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
 app.post('/api/session', async (req, res) => {
+  if (!allowRate('session', clientIp(req), 30, 10 * 60 * 1000)) {
+    return problem(res, 429, '登录请求过于频繁，请稍后再试。');
+  }
   const owner = config.android ? androidLogin(req.body?.androidCode, req.body?.installation) : await login(req.body?.code);
   if (!owner) return problem(res, 401, config.android ? '接入码无效，请检查后重试。' : '抖音登录失效，请重试。');
   if (users.isBanned(owner)) return problem(res, 403, '该账号已封禁，请联系运营。');
@@ -119,6 +160,70 @@ app.post('/api/session', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({
     token: sign('session', owner, config.live ? 7 * 86400 : 90 * 86400), mode: config.mode,
+    ...(config.android ? androidCapabilities(owner) : {}),
+  });
+});
+
+const smsCodes = new Map();
+const smsPhonePattern = /^1[3-9]\d{9}$/;
+const simulatedSmsEnabled = () => !config.live && Boolean(config.devSms || config.localSimulatorOrigin);
+const smsUnavailable = '短信验证码登录暂未开通，请使用设备接入码或本地体验。';
+app.post('/api/auth/sms/send', (req, res) => {
+  if (!simulatedSmsEnabled()) return problem(res, 503, smsUnavailable);
+  if (!allowRate('sms-send', clientIp(req), 12, 10 * 60 * 1000)) {
+    return problem(res, 429, '发送验证码过于频繁，请稍后再试。');
+  }
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  if (!smsPhonePattern.test(phone)) return problem(res, 400, '请输入正确的 11 位手机号码。');
+  const now = Date.now();
+  const prev = smsCodes.get(phone);
+  if (prev && now - prev.sentAt < 3000) {
+    return problem(res, 429, '发送过于频繁，请稍后再试。');
+  }
+  if (smsCodes.size >= 10000) {
+    for (const [k, v] of smsCodes) if (v.expires < now) smsCodes.delete(k);
+    if (smsCodes.size >= 10000) return problem(res, 429, '当前验证服务繁忙，请稍后再试。');
+  }
+  const code = String(randomInt(0, 1000000)).padStart(6, '0');
+  smsCodes.set(phone, { code, expires: now + 300000, sentAt: now, attempts: 0 });
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, expiresIn: 300, devCode: code });
+});
+app.post('/api/auth/sms/verify', (req, res) => {
+  if (!simulatedSmsEnabled()) return problem(res, 503, smsUnavailable);
+  if (!allowRate('sms-verify', clientIp(req), 20, 10 * 60 * 1000)) {
+    return problem(res, 429, '验证尝试过于频繁，请稍后再试。');
+  }
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!smsPhonePattern.test(phone) || !/^\d{6}$/.test(code)) {
+    return problem(res, 400, '请输入有效的手机号和 6 位验证码。');
+  }
+  const entry = smsCodes.get(phone);
+  if (!entry || entry.expires < Date.now()) {
+    smsCodes.delete(phone);
+    return problem(res, 401, '验证码已过期，请重新获取。');
+  }
+  entry.attempts += 1;
+  if (entry.attempts > 5) {
+    smsCodes.delete(phone);
+    return problem(res, 429, '验证码错误次数过多，请重新获取。');
+  }
+  const a = Buffer.from(code);
+  const b = Buffer.from(entry.code);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    return problem(res, 401, '验证码不正确，请核对后重试。');
+  }
+  smsCodes.delete(phone);
+  const owner = ownerForPhone(phone);
+  if (users.isBanned(owner)) return problem(res, 403, '该账号已封禁或已注销，请联系运营。');
+  users.recordPhoneLogin(owner, phone);
+  const phoneMasked = phone.slice(0, 3) + '****' + phone.slice(-4);
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    token: sign('session', owner, config.live ? 7 * 86400 : 90 * 86400),
+    mode: config.mode,
+    phoneMasked,
     ...(config.android ? androidCapabilities(owner) : {}),
   });
 });
@@ -160,8 +265,162 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use('/api', users.accountRouter);
+app.use('/api', commerce.router);
+app.get('/api/account/ledger', (req, res) => {
+  const events = [];
+  const hasTable = name => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+  if (hasTable('user_point_entries')) {
+    const adminDocs = db.prepare(`
+      SELECT d.action, d.reference, d.reason, d.actor, d.created, p.delta, p.balance
+      FROM user_point_entries p JOIN user_admin_documents d ON d.id=p.document
+      WHERE p.owner=? ORDER BY d.created DESC LIMIT 20
+    `).all(req.owner);
+    for (const row of adminDocs) {
+      const selfService = row.actor === 'self-service';
+      events.push({
+        kind: 'points_admin',
+        title: selfService
+          ? (row.reason || (row.action === 'membership.grant' ? '自助开通会员' : '自助积分充值'))
+          : (row.action === 'membership.grant' ? '会员套餐积分发放' : row.delta >= 0 ? '运营增加积分' : '运营扣减积分'),
+        detail: selfService ? '' : (row.reason || row.reference),
+        pointsDelta: row.delta,
+        status: '已入账',
+        created: row.created,
+      });
+    }
+  }
+  const ledgerTargetTitle = (row, fallbackVideo, fallbackImage) => {
+    if (row.kind === 'image') {
+      if (row.imageKind === 'avatar') return 'AI 专属形象生成';
+      if (row.imageKind === 'product') return 'AI 产品图生成';
+      if (row.imageKind === 'environment') return 'AI 环境图生成';
+      return fallbackImage;
+    }
+    if (row.jobInput) {
+      try {
+        const parsed = JSON.parse(row.jobInput);
+        if (parsed?.facts?.dish) return `视频 · ${parsed.facts.dish}`;
+        if (parsed?.templateName) return `视频 · ${parsed.templateName}`;
+      } catch {}
+    }
+    return fallbackVideo;
+  };
+  if (hasTable('points_usage')) {
+    const used = db.prepare(`
+      SELECT u.kind, u.points,
+             COALESCE(j.state, i.state) AS state,
+             COALESCE(j.created, i.created) AS created,
+             j.input AS jobInput,
+             i.kind AS imageKind
+      FROM points_usage u
+      LEFT JOIN jobs j ON u.kind='video' AND j.id=u.target_id
+      LEFT JOIN image_requests i ON u.kind='image' AND i.id=u.target_id
+      WHERE u.owner=? ORDER BY created DESC LIMIT 20
+    `).all(req.owner);
+    for (const row of used) {
+      const title = ledgerTargetTitle(row, 'AI 视频积分消耗', 'AI 生图积分消耗');
+      const status = row.state === 'READY' ? '已扣减' : row.state === 'FAILED' ? '失败已退还' : '冻结中';
+      events.push({
+        kind: 'points_usage',
+        title,
+        pointsDelta: row.state === 'FAILED' ? 0 : -row.points,
+        pointsAmount: row.points,
+        status,
+        created: row.created || Date.now(),
+      });
+    }
+  }
+  if (alipay && hasTable('alipay_credits')) {
+    const credits = db.prepare('SELECT amount_fen, credited, trade_no FROM alipay_credits WHERE owner=? ORDER BY credited DESC LIMIT 20').all(req.owner);
+    for (const row of credits) {
+      events.push({
+        kind: 'wallet_credit',
+        title: '支付宝钱包充值',
+        detail: row.trade_no ? `单号尾号 ${row.trade_no.slice(-6)}` : '',
+        amountFenDelta: row.amount_fen,
+        status: '已到账',
+        created: row.credited,
+      });
+    }
+    const spent = db.prepare(`
+      SELECT u.kind, u.amount_fen,
+             COALESCE(j.state, i.state) AS state,
+             COALESCE(j.created, i.created) AS created,
+             j.input AS jobInput,
+             i.kind AS imageKind
+      FROM wallet_usage u
+      LEFT JOIN jobs j ON u.kind='video' AND j.id=u.target_id
+      LEFT JOIN image_requests i ON u.kind='image' AND i.id=u.target_id
+      WHERE u.owner=? ORDER BY created DESC LIMIT 20
+    `).all(req.owner);
+    for (const row of spent) {
+      const title = ledgerTargetTitle(row, 'AI 视频钱包消费', 'AI 生图钱包消费');
+      const status = row.state === 'READY' ? '已扣费' : row.state === 'FAILED' ? '失败已释放' : '预占中';
+      events.push({
+        kind: 'wallet_usage',
+        title,
+        amountFenDelta: row.state === 'FAILED' ? 0 : -row.amount_fen,
+        amountFen: row.amount_fen,
+        status,
+        created: row.created || Date.now(),
+      });
+    }
+  }
+  if (hasTable('commerce_orders')) {
+    const purchases = db.prepare("SELECT title, amount_fen, paid_at, created FROM commerce_orders WHERE owner=? AND channel='wallet' AND status='PAID' ORDER BY paid_at DESC LIMIT 20").all(req.owner);
+    for (const row of purchases) {
+      events.push({
+        kind: 'wallet_commerce',
+        title: `余额购买 · ${row.title}`,
+        amountFenDelta: -row.amount_fen,
+        amountFen: row.amount_fen,
+        status: '已完成',
+        created: row.paid_at || row.created,
+      });
+    }
+  }
+  events.sort((a, b) => (b.created || 0) - (a.created || 0));
+  res.json({ items: events.slice(0, 30) });
+});
+const voicePreviewDir = resolve(config.dataDir, 'voice-previews');
+const voiceSamples = {
+  zh: {
+    standard: '欢迎来到本店，今天主推这道招牌美食！',
+    yue: '欢迎嚟到我哋铺头，今日推介呢道招牌美食！',
+    sichuan: '欢迎来到我们店，今天安利这道巴适得很的招牌菜！',
+    dongbei: '欢迎来到咱家小店，今儿推荐这道贼拉香的招牌菜！',
+  },
+  en: { standard: 'Welcome in! Today we are featuring our signature dish.' },
+  es: { standard: 'Bienvenidos, hoy te presentamos nuestro plato estrella.' },
+};
+app.post('/api/studio/voice-preview', async (req, res) => {
+  const { language = 'zh', voice = 'natural', accent = 'standard' } = req.body || {};
+  if (!providers.languages.some(item => item.id === language) || !providers.validVoice(voice, accent, language)) {
+    return problem(res, 400, '请选择有效的配音音色或方言口音。');
+  }
+  const sampleText = voiceSamples[language]?.[accent] || voiceSamples.zh.standard;
+  if (!providers.speechReady) {
+    return res.status(503).json({ message: '当前服务未开启在线配音，使用系统语音试听。', sampleText });
+  }
+  const voiceObj = providers.voices.find(item => item.id === voice);
+  const file = resolve(voicePreviewDir, `${language}_${voice}_${accent}.wav`);
+  try {
+    mkdirSync(voicePreviewDir, { recursive: true });
+    if (!existsSync(file)) {
+      const tmp = resolve(voicePreviewDir, `${language}_${voice}_${accent}_${randomUUID()}.wav`);
+      await providers.speech(sampleText, tmp, language, '女', voiceObj, accent);
+      const bytes = await readFile(tmp);
+      await writeFile(file, bytes);
+      await rm(tmp, { force: true });
+    }
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.type('audio/wav').send(await readFile(file));
+  } catch {
+    return res.status(503).json({ message: '在线配音暂时不可用，使用系统语音试听。', sampleText });
+  }
+});
 mountPaymentAccount(app, alipay);
-catalog.registerCatalog(app, alipay, controls);
+catalog.registerCatalog(app, alipay, controls, pointsUsage);
 
 async function savePhoto(req, res, kind, source, onStored) {
   const id = randomUUID();
@@ -177,7 +436,7 @@ async function savePhoto(req, res, kind, source, onStored) {
     } catch {
       return problem(res, 422, '这张照片无法读取，请更换图片。');
     }
-    if (config.live) {
+    if (config.live || (process.env.MODERATION_URL && process.env.MODERATION_TOKEN)) {
       const image = (await readFile(target)).toString('base64');
       await providers.moderate('image', { imageBase64: image, mime: 'image/jpeg' });
     }
@@ -288,6 +547,21 @@ function jobResponse(row) {
     aspectRatio: input.aspectRatio || '9:16',
     topic: input.topic || null,
     templateName: input.templateName || findTemplate(input.templateId)?.name || null,
+    retryDraft: {
+      templateId: input.templateId || '',
+      shop: input.facts?.shop || '',
+      dish: input.facts?.dish || '',
+      detail: input.facts?.detail || '',
+      address: input.facts?.address || '',
+      intro: input.facts?.intro || '',
+      aspectRatio: input.aspectRatio || '9:16',
+      language: input.language || 'zh',
+      voice: input.voice || 'natural',
+      accent: input.accent || 'standard',
+      templateCopy: input.templateCopy || '',
+      storyboard: input.storyboard || '',
+      avatarMode: input.avatarMode || 'auto',
+    },
     videoUrl: deliverable ? assetUrl(row.id, 'output.mp4') : null,
     previewUrl: deliverable && !config.live && existsSync(resolve(media.jobPath(row.id), 'preview.webm'))
       ? assetUrl(row.id, 'preview.webm') : null,
@@ -297,7 +571,14 @@ function jobResponse(row) {
 }
 
 app.get('/api/jobs', (req, res) => {
-  res.json(db.prepare('SELECT * FROM jobs WHERE owner=? AND deleted_at IS NULL ORDER BY created DESC LIMIT 30').all(req.owner).map(jobResponse));
+  const limitRaw = Number(req.query.limit);
+  const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : 30;
+  const before = Number(req.query.before);
+  const rows = Number.isFinite(before) && before > 0
+    ? db.prepare('SELECT * FROM jobs WHERE owner=? AND deleted_at IS NULL AND created<? ORDER BY created DESC LIMIT ?').all(req.owner, before, limit + 1)
+    : db.prepare('SELECT * FROM jobs WHERE owner=? AND deleted_at IS NULL ORDER BY created DESC LIMIT ?').all(req.owner, limit + 1);
+  res.set('X-Has-More', rows.length > limit ? '1' : '0');
+  res.json(rows.slice(0, limit).map(jobResponse));
 });
 const ownedJob = db.prepare('SELECT * FROM jobs WHERE owner=? AND id=?');
 app.get('/api/jobs/:id', (req, res) => {
@@ -349,17 +630,21 @@ function replyToVideoRequest(res, row) {
   return res.status(202).json(jobResponse(row));
 }
 function queueVideo(res, owner, key, input, metered = false, expectedProviderVersion) {
+  const parsed = JSON.parse(input);
+  const billingMode = metered === true ? 'wallet' : typeof metered === 'string' ? metered : parsed.paymentMethod;
   const outcome = transaction(() => {
     const existing = lookup.get(owner, key);
-    if (existing) return { row: existing };
+    if (existing) return { row: existing, replayed: true };
     if (!controls.enabled('generation')) return { status: 503, message: generationPaused };
     if (expectedProviderVersion !== undefined && expectedProviderVersion !== config.providerVersion) {
       return { status: 409, message: '生成服务配置已更新，请重新确认本次生成。' };
     }
     const pending = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state NOT IN ('READY','FAILED') AND owner=?").get(owner);
     const queue = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state NOT IN ('READY','FAILED')").get();
-    if (pending.n >= 2 || queue.n >= 20) return { message: '待生成任务已满，请等待现有任务完成。' };
-    if (config.live || config.android) {
+    const profile = users.selfView(owner);
+    const maxPending = !profile?.memberActive ? 2 : profile.memberPlan === 'yearly' ? 4 : 3;
+    if (pending.n >= maxPending || queue.n >= 24) return { message: '待生成任务已满，请等待现有任务完成。' };
+    if ((config.live || config.android) && (!billingMode || process.env.LIVE_USER_RENDER_LIMIT)) {
       const since = Date.now() - 86400000;
       const user = db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE owner=? AND created>=?').get(owner, since);
       const total = db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE created>=?').get(since);
@@ -369,20 +654,34 @@ function queueVideo(res, owner, key, input, metered = false, expectedProviderVer
     }
     const id = randomUUID();
     const now = Date.now();
-    if (metered) {
-      const { fingerprint, paidDuration } = JSON.parse(input);
-      if (!alipay.usage.reserve({ owner, kind: 'video', request: key, id, fingerprint, duration: paidDuration })) {
+    if (billingMode === 'wallet') {
+      if (!alipay.usage.reserve({ owner, kind: 'video', request: key, id, fingerprint: parsed.fingerprint,
+        duration: parsed.paidDuration, template: Boolean(parsed.paidTemplate) })) {
         return { status: 402, message: '可用余额不足，请先充值。' };
+      }
+    } else if (billingMode === 'points') {
+      if (!pointsUsage.reserve({ owner, kind: 'video', request: key, id, fingerprint: parsed.fingerprint,
+        duration: parsed.paidDuration, template: Boolean(parsed.paidTemplate) })) {
+        return { status: 402, message: '可用积分不足，请先充值积分。' };
       }
     }
     db.prepare("INSERT INTO jobs (id, owner, request, input, state, created, updated) VALUES (?,?,?,?,'QUEUED',?,?)")
       .run(id, owner, key, input, now, now);
-    return { row: lookup.get(owner, key) };
+    return { row: lookup.get(owner, key), replayed: false };
   });
   if (!outcome.row) return problem(res, outcome.status || 429, outcome.message);
-  if (outcome.row.input !== input) return problem(res, 409, '此请求编号已用于另一条作品。');
+  if (outcome.replayed) {
+    res.locals.replayed = true;
+    let samePayload = outcome.row.input === input;
+    if (!samePayload && parsed.fingerprint) {
+      try { samePayload = JSON.parse(outcome.row.input)?.fingerprint === parsed.fingerprint; } catch {}
+    }
+    if (!samePayload) return problem(res, 409, '此请求编号已用于另一条作品。');
+  } else if (outcome.row.input !== input) {
+    return problem(res, 409, '此请求编号已用于另一条作品。');
+  }
   replyToVideoRequest(res, outcome.row);
-  void media.drain().catch(error => console.error('Queue:', error.name));
+  if (!outcome.replayed) void media.drain().catch(error => console.error('Queue:', error.name));
 }
 
 if (config.android || config.mode === 'preview') {
@@ -538,43 +837,64 @@ if (config.android || config.mode === 'preview') {
         return problem(res, 400, '此 AI 出镜形象不可用，请重新选择。');
       }
       const split = environmentCount + productCount;
-      const metered = alipay?.billing(req.owner) === true;
+      const walletMetered = alipay?.billing(req.owner) === true;
       const duration = fixed?.duration ?? template?.duration ?? config.apimart?.duration ?? 8;
-      if (metered && (!config.apimart || duration !== PAID_VIDEO_SECONDS)) return problem(res, 503, `${PAID_VIDEO_SECONDS} 秒付费视频暂未开放，不会扣款。`);
-      if (metered && manifest.walletQuoteFen !== RATES.video) return problem(res, 409, '请确认本条视频的价格再提交。');
+      const charge = resolveBilling({
+        kind: 'video',
+        duration,
+        template: Boolean(template),
+        owner: req.owner,
+        walletMetered,
+        pointsUsage,
+        strictPoints: process.env.POINTS_BILLING === '1',
+        paymentMethod: manifest.paymentMethod,
+        walletQuoteFen: manifest.walletQuoteFen,
+        pointsQuote: manifest.pointsQuote,
+        supportsVideo: Boolean(config.apimart),
+      });
+      if (charge.status) return problem(res, charge.status, charge.message);
+      const chargeMode = charge.mode === 'free' ? null : charge.mode;
       const editedStoryboard = modern && !fixed ? (useTemplateCopy ? storyboardVisuals(storyboard) : storyboard.trim()) : '';
-      if (templateCopy || editedStoryboard || cleanVisualCue || cleanShotDirections.length) {
-        await providers.moderate('text', { text: [templateCopy, editedStoryboard, cleanVisualCue, ...cleanShotDirections].filter(Boolean).join('\n') });
+      const modTexts = [templateCopy, editedStoryboard, cleanVisualCue, ...cleanShotDirections,
+        ...(!useTemplateCopy && Array.isArray(narration) ? narration : []), facts.shop, facts.dish, facts.detail].filter(Boolean);
+      if (modTexts.length) {
+        await providers.moderate('text', { text: modTexts.join('\n') });
       }
+      const imgModActive = Boolean(config.live || (process.env.MODERATION_URL && process.env.MODERATION_TOKEN));
       for (const [index, file] of files.entries()) {
         const id = randomUUID();
         normalized.push(id);
+        const dest = media.assetsPath(id);
         try {
-          if (index < split) await normalizeAlbumImage(file.path, media.assetsPath(id), media.normalizeImage, config.ffmpeg);
-          else await media.normalizeImage(file.path, media.assetsPath(id));
+          if (index < split) await normalizeAlbumImage(file.path, dest, media.normalizeImage, config.ffmpeg);
+          else await media.normalizeImage(file.path, dest);
         } catch { return problem(res, 422, '素材中有无法读取的照片，请重新选择。'); }
+        if (imgModActive) {
+          await providers.moderate('image', { imageBase64: (await readFile(dest)).toString('base64'), mime: 'image/jpeg' });
+        }
       }
       if (replay()) return;
+      const canLocalTemplate = !config.apimart && (config.mode === 'preview' || (config.androidStandardRender && environmentCount === 1 && productCount === 1));
       queueVideo(res, req.owner, key, JSON.stringify({
         mode: config.mode, fingerprint, facts, aspectRatio, lines: narration,
-        ...(template && (config.apimart || config.mode === 'preview') ? { templateGeneration: generationPlan(template, duration, aspectRatio, !noAvatar),
+        ...(template && (config.apimart || canLocalTemplate) ? { templateGeneration: generationPlan(template, duration, aspectRatio, !noAvatar),
           templateName: template.name, templateCopy: templateCopy ?? (!useTemplateCopy && !modern ? template.order.map(i => narration[i]).filter(Boolean).join(language === 'en' ? ' ' : '') : undefined),
           ...(autoDraft ? { templateDraft: 'pending' } : {}),
           ...(presenterRemix ? { presenterRemix } : {}), ...(consentedPortrait ? { portraitConsent: true } : {}),
-          ...(config.mode === 'preview' ? { provider: 'template-preview' } : {}) } : {}),
+          ...(canLocalTemplate ? { provider: 'template-preview' } : {}) } : {}),
         ...(cleanVisualCue ? { visualCue: cleanVisualCue } : {}),
         ...(cleanShotDirections.length ? { shotDirections: cleanShotDirections } : {}),
         ...(editedStoryboard ? { storyboard: editedStoryboard } : {}),
         ...(config.apimart ? { provider: 'apimart', providerModel: config.apimart.model,
           providerDuration: duration, cloudMediaConsent: true } : {}),
-        ...(metered ? { paidDuration: PAID_VIDEO_SECONDS } : {}),
+        ...(chargeMode ? { paidDuration: duration, ...(template ? { paidTemplate: true } : {}), paymentMethod: chargeMode } : {}),
         language, voice, accent, templateId, videoModel, generatedProduct: generatedProduct === true,
         avatarMode: noAvatar ? 'none' : avatarMode || 'auto',
         environment: normalized.slice(0, environmentCount),
         productPhotos: normalized.slice(environmentCount, split),
         avatar: noAvatar ? null : (host ? { preset: host.id, gender: host.gender } : { asset: generatedAvatarId || normalized[split] }),
-      }), metered, providerVersion);
-      accepted = res.statusCode === 202;
+      }), chargeMode || false, providerVersion);
+      accepted = res.statusCode === 202 && !res.locals.replayed;
     } finally {
       const temporary = files.map(file => file.path);
       if (!accepted) temporary.push(...normalized.map(media.assetsPath));
@@ -679,6 +999,9 @@ app.use((error, _req, res, next) => {
 function startQueue() {
   media.resume();
   void media.drain().catch(error => console.error('Queue:', error.name));
+  const sweep = () => void runMediaCleanup({ db, jobsDir: media.jobsDir, uploadsDir: media.uploadsDir }).catch(() => {});
+  setTimeout(sweep, 30000).unref();
+  setInterval(sweep, 6 * 3600 * 1000).unref();
 }
 if (require.main === module) {
   app.listen(config.port, config.bind, () => {

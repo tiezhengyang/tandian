@@ -9,6 +9,7 @@
   const endpointKey = 'stellar-android-endpoint-v1';
   const sessionKey = 'stellar-android-auth-v1';
   const accountKey = 'stellar-android-account-v1';
+  const lastPhoneKey = 'stellar-android-last-phone-v1';
   const idKey = 'stellar-android-installation';
   const uuid = () => {
     if (crypto.randomUUID) return crypto.randomUUID();
@@ -20,19 +21,30 @@
   };
   const installation = localStorage.getItem(idKey) || uuid();
   localStorage.setItem(idKey, installation);
-  let state = JSON.parse(localStorage.getItem(stateKey) || '{}');
-  state = { environment: [], products: [], portraits: [], storePresets: [], activeStoreId: '', draft: {}, settings: null, ...state };
-  if ((!state.storePresets || !state.storePresets.length) && state.store?.name) {
-    state.storePresets = [{
-      id: 'store-default',
-      name: state.store.name,
-      address: state.store.address || '',
-      intro: state.store.intro || '',
-      environmentIds: (state.environment || []).slice(),
-    }];
-    state.activeStoreId = 'store-default';
-    state.products = state.products.map(product => ({ ...product, storeId: product.storeId || 'store-default' }));
+  function emptyWorkspace() {
+    return { environment: [], products: [], portraits: [], storePresets: [], activeStoreId: '', draft: {}, settings: null };
   }
+  function activeWorkspaceStorageKey() {
+    const phone = localStorage.getItem(lastPhoneKey);
+    return phone ? `${stateKey}:${phone}` : stateKey;
+  }
+  function loadWorkspaceState() {
+    const raw = JSON.parse(localStorage.getItem(activeWorkspaceStorageKey()) || localStorage.getItem(stateKey) || '{}');
+    const next = { ...emptyWorkspace(), ...raw };
+    if ((!next.storePresets || !next.storePresets.length) && next.store?.name) {
+      next.storePresets = [{
+        id: 'store-default',
+        name: next.store.name,
+        address: next.store.address || '',
+        intro: next.store.intro || '',
+        environmentIds: (next.environment || []).slice(),
+      }];
+      next.activeStoreId = 'store-default';
+      next.products = next.products.map(product => ({ ...product, storeId: product.storeId || 'store-default' }));
+    }
+    return next;
+  }
+  let state = loadWorkspaceState();
   const objectUrls = new Map();
   const shots = new Map();
   const imageOperations = new Map();
@@ -48,7 +60,23 @@
     operation.onerror = () => reject(new Error('无法打开本机素材库。'));
   });
 
-  function store() { localStorage.setItem(stateKey, JSON.stringify(state)); }
+  function store() { localStorage.setItem(activeWorkspaceStorageKey(), JSON.stringify(state)); }
+  function switchWorkspaceForPhone(phoneLabel) {
+    if (!phoneLabel) return;
+    const prevPhone = localStorage.getItem(lastPhoneKey);
+    if (prevPhone === phoneLabel) return;
+    if (prevPhone) {
+      localStorage.setItem(`${stateKey}:${prevPhone}`, JSON.stringify(state));
+    } else {
+      // Preserve initial anonymous workspace for first-time phone sign-in.
+      localStorage.setItem(`${stateKey}:${phoneLabel}`, JSON.stringify(state));
+    }
+    localStorage.setItem(lastPhoneKey, phoneLabel);
+    for (const id of Array.from(objectUrls.keys())) releaseAssetUrl(id);
+    const saved = localStorage.getItem(`${stateKey}:${phoneLabel}`);
+    state = saved ? { ...emptyWorkspace(), ...JSON.parse(saved) } : emptyWorkspace();
+    store();
+  }
   async function fileRecord(id, file) {
     const db = await database;
     return new Promise((resolve, reject) => {
@@ -59,6 +87,52 @@
       transaction.onerror = () => reject(new Error('无法读写图片。'));
       transaction.onabort = transaction.onerror;
     });
+  }
+  async function deleteFileRecord(id) {
+    if (!id) return;
+    try {
+      const db = await database;
+      await new Promise(resolve => {
+        const tx = db.transaction('images', 'readwrite');
+        const images = tx.objectStore('images');
+        if (typeof images.delete !== 'function') return resolve();
+        images.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
+    } catch {}
+  }
+  function collectReferencedIds() {
+    const refs = new Set([
+      ...(state.environment || []),
+      ...(state.portraits || []),
+      ...(state.generated || []),
+    ]);
+    for (const preset of state.storePresets || []) {
+      for (const id of preset.environmentIds || []) refs.add(id);
+    }
+    for (const prod of state.products || []) {
+      for (const id of prod.photos || []) refs.add(id);
+    }
+    return refs;
+  }
+  function cleanupUnreferencedIds(candidateIds) {
+    const refs = collectReferencedIds();
+    for (const id of candidateIds) {
+      if (id && !refs.has(id)) {
+        releaseAssetUrl(id);
+        void deleteFileRecord(id);
+      }
+    }
+  }
+  function releaseAssetUrl(id) {
+    if (!id) return;
+    const url = objectUrls.get(id);
+    if (url) {
+      URL.revokeObjectURL(url);
+      objectUrls.delete(id);
+    }
   }
   async function asset(id) {
     if (!objectUrls.has(id)) {
@@ -337,10 +411,16 @@
   function remoteAddress() { return httpsOrigin(localStorage.getItem(endpointKey)); }
   function activationOrigin() { return bundledOrigin || remoteAddress(); }
   function connected() { return !previewSim && Boolean(remoteAddress() && localStorage.getItem(sessionKey)); }
+  function imageCloudBridge() { return !connected() && previewSim && Boolean(state.remoteImage); }
+  function imageServiceOrigin() { return connected() ? remoteAddress() : (imageCloudBridge() ? local : ''); }
+  function callImageService(pathname, opts = {}) {
+    return imageCloudBridge() ? fixedPreviewRequest(pathname, opts) : remote(pathname, opts);
+  }
   function serviceAvatarId(id) {
-    if (!connected() || !state.remoteApimart) return null;
+    if ((!connected() && !imageCloudBridge()) || !state.remoteApimart) return null;
+    const activeOrigin = imageServiceOrigin();
     return Object.entries(state.imageRequests || {}).find(([, item]) =>
-      item.kind === 'avatar' && item.asset === id && (!item.origin || item.origin === remoteAddress()))?.[0];
+      item.kind === 'avatar' && item.asset === id && (!item.origin || item.origin === activeOrigin))?.[0];
   }
   async function openServiceSession(code, signal) {
     const origin = activationOrigin();
@@ -369,6 +449,10 @@
     walletAvailable = false;
     acceptingNewOrders = false;
     walletBilling = null;
+    templatePrices = null;
+    pointsBilling = null;
+    commerceChannels = null;
+    lastWalletBalanceFen = 0;
     walletSync = null;
     rechargeAmount = 0;
     sdkActive = false;
@@ -394,9 +478,15 @@
     walletAvailable = reply.alipayRecharge?.enabled === true;
     acceptingNewOrders = walletAvailable && reply.alipayRecharge?.acceptingNewOrders !== false;
     walletBilling = reply.walletBilling || null;
+    templatePrices = reply.templatePrices || null;
+    pointsBilling = reply.pointsBilling || null;
+    commerceChannels = reply.commerce || null;
     onServiceFeaturesChanged?.(serviceFeatures());
     store();
     showService();
+    if (pointsBilling?.enabled && !benefits && (connected() || previewSim) && control('account-entry-credits-title')) {
+      void refreshBenefits(accountVisit);
+    }
   }
   async function refreshCapabilities() {
     const controller = new AbortController();
@@ -409,8 +499,10 @@
     if (!connected()) throw new Error('请先连接出片服务。');
     const origin = remoteAddress();
     const session = localStorage.getItem(sessionKey);
+    const timeoutMs = options.method === 'POST' ? 60000 : 25000;
+    const signal = options.signal || (typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined);
     const result = await fetch(origin + '/api' + path, {
-      ...options, redirect: 'error', headers: { ...options.headers, Authorization: 'Bearer ' + session },
+      ...options, ...(signal ? { signal } : {}), redirect: 'error', headers: { ...options.headers, Authorization: 'Bearer ' + session },
     });
     if (result.status === 401 && origin === remoteAddress() && session === localStorage.getItem(sessionKey)) {
       clearServiceSession();
@@ -419,7 +511,10 @@
     const content = result.status === 204 ? null : await result.json();
     if (origin !== remoteAddress() || session !== localStorage.getItem(sessionKey)) throw new Error('服务会话已变更，请重试。');
     if (!result.ok) throw Object.assign(new Error(content.message || '出片服务请求失败。'), { status: result.status });
-    if (walletAvailable && (/^\/studio\/images(?:\/|$)/.test(path) || /^\/jobs(?:\/|$)/.test(path) || path === '/android/reels')) void syncWallet();
+    if (/^\/studio\/images(?:\/|$)/.test(path) || /^\/jobs(?:\/|$)/.test(path) || path === '/android/reels') {
+      if (walletAvailable) void syncWallet();
+      if (pointsBilling?.enabled || benefits) void refreshBenefits(accountVisit);
+    }
     return content;
   }
   async function fixedPreviewRequest(pathname, options = {}, retrySession = true) {
@@ -449,6 +544,9 @@
     }
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.message || '本机模板出片请求失败。'), { status: response.status });
+    if (/^\/studio\/images(?:\/|$)/.test(pathname) || /^\/jobs(?:\/|$)/.test(pathname) || pathname === '/android/reels') {
+      if (pointsBilling?.enabled || benefits) void refreshBenefits(accountVisit);
+    }
     return data;
   }
   function previewMediaFor(text = '', templateId = '') {
@@ -576,10 +674,17 @@
       }
     }
     if (!previewSim || state.remoteApimart) {
-      const fee = previewSim ? 0 : videoQuote(plan);
-      if (!previewSim && walletBilling && !Number.isSafeInteger(fee)) throw new Error('当前服务尚未开放此模板时长的付费生成。');
+      const targetDuration = plan?.duration ?? template.duration ?? 15;
+      const fee = previewSim ? 0 : videoQuote(template);
+      const ptsCost = pointsBilling?.enabled ? (pointsBilling.videoPrices?.[targetDuration] ?? Math.round((targetDuration / 15) * 100)) : null;
+      const usePoints = Boolean(ptsCost && (!benefits || benefits.points >= ptsCost || !Number.isSafeInteger(fee)));
+      if (!previewSim && walletBilling && !Number.isSafeInteger(fee) && !usePoints) throw new Error('当前服务尚未开放此模板时长的付费生成。');
       const terms = [];
-      if (fee) {
+      if (usePoints) {
+        terms.push(`本次视频消耗 ${ptsCost} 积分，成功后扣减，失败自动退还。`);
+        manifest.paymentMethod = 'points';
+        manifest.pointsQuote = ptsCost;
+      } else if (fee) {
         terms.push(`本次视频 ${yuan(fee)}，成功后扣费，失败不扣费。`);
         manifest.walletQuoteFen = fee;
       }
@@ -606,6 +711,7 @@
           const job = await send('/android/reels', { method:'POST', body:form, headers:{ 'Idempotency-Key':key } });
           delete pending[signature];
           store();
+          if (pointsBilling?.enabled && (connected() || previewSim) && control('account-entry-credits-title')) void refreshBenefits(accountVisit);
           return job;
         } catch (error) {
           if (error.status === 410) { delete pending[signature]; store(); }
@@ -651,8 +757,14 @@
     const isPreset = !noAvatar && bundled.avatars.some(item => item.id === input.avatarId);
     const apimart = state.remoteApimart;
     const videoFen = walletBilling?.videoFen;
-    if (walletBilling && !Number.isSafeInteger(videoFen)) throw new Error('15 秒付费视频暂未开放，不会扣款。');
-    if (videoFen && !window.confirm(`生成 15 秒视频：${yuan(videoFen)} / 条。成功后扣费，失败不扣费。继续生成？`)) throw new Error('已取消生成。');
+    const videoPts = pointsBilling?.enabled ? pointsBilling.defaultVideoPoints : null;
+    const usePoints = Boolean(videoPts && (!benefits || benefits.points >= videoPts || !Number.isSafeInteger(videoFen)));
+    if (walletBilling && !Number.isSafeInteger(videoFen) && !usePoints) throw new Error('15 秒付费视频暂未开放，不会扣款。');
+    if (usePoints) {
+      if (!window.confirm(`生成 15 秒视频：消耗 ${videoPts} 积分 / 条。成功后扣减，失败自动退还。继续生成？`)) throw new Error('已取消生成。');
+    } else if (videoFen && !window.confirm(`生成 15 秒视频：${yuan(videoFen)} / 条。成功后扣费，失败不扣费。继续生成？`)) {
+      throw new Error('已取消生成。');
+    }
     // Step 5 exclusions: images removed for THIS video stay out of the upload;
     // the originals remain in the local material library.
     const excluded = new Set(Array.isArray(state.draft?.excludedAssets) ? state.draft.excludedAssets : []);
@@ -686,7 +798,7 @@
       storyboard: input.storyboard, aspectRatio: input.aspectRatio, language: input.language, templateId: input.templateId, voice: input.voice, accent: input.accent,
       videoModel: input.videoModel,
       ...(input.avatarMode ? { avatarMode: input.avatarMode } : {}),
-      ...(videoFen ? { walletQuoteFen: videoFen } : {}),
+      ...(usePoints ? { paymentMethod: 'points', pointsQuote: videoPts } : videoFen ? { walletQuoteFen: videoFen } : {}),
       environmentCount: environment.length, productCount: products.length,
       generatedProduct: products.some(id => state.generated?.includes(id)),
       ...(apimart ? { cloudMediaConsent: true } : {}),
@@ -710,6 +822,7 @@
         method: 'POST', body: form, headers: { 'Idempotency-Key': pending.key },
       });
       resolved = true;
+      if (pointsBilling?.enabled && connected() && control('account-entry-credits-title')) void refreshBenefits(accountVisit);
       return job;
     } catch (error) {
       resolved = error.status === 410;
@@ -730,8 +843,13 @@
     if (!['avatar', 'product'].includes(kind) || (referenceId && kind !== 'product')) throw new Error('请选择有效的素材类型。');
     const accepted = Object.entries(state.imageRequests || {}).find(([, item]) => item.signature === signature && !item.asset && !item.failed);
     if (accepted) return { id: accepted[0] };
-    saveCapabilities(await remote('/android/capabilities', { signal: AbortSignal.timeout(8000) }));
-    const fee = walletBilling?.imageFen;
+    saveCapabilities(await callImageService('/android/capabilities', { signal: AbortSignal.timeout(8000) }));
+    const simCloud = imageCloudBridge();
+    const imgPts = pointsBilling?.enabled ? pointsBilling.imagePoints : null;
+    const rawFee = simCloud ? 0 : walletBilling?.imageFen;
+    const usePoints = Boolean(imgPts && (!benefits || benefits.points >= imgPts || !Number.isSafeInteger(rawFee)));
+    const fee = usePoints ? 0 : rawFee;
+    const points = usePoints ? imgPts : 0;
     const slot = JSON.stringify([origin, kind]);
     state.pendingImages ||= {};
     // Older paid submissions retained their key but had no reference or remote image ID.
@@ -747,9 +865,12 @@
     if (entry && entry.signature !== signature) throw new Error('上一笔生图提交尚未确认，请先按原描述和参考图重试。');
     if (!entry) {
       if (referenceId && !state.remoteImageEdit) throw new Error('当前服务尚未开通参考图生图。');
-      const notice = [referenceId && '将把首张产品实拍图发送给出片服务及其 AI 生图供应商作为参考。', fee && '生成图片：' + yuan(fee) + ' / 张。成功后扣费，失败不扣费。'].filter(Boolean);
+      const notice = [
+        referenceId && '将把首张产品实拍图发送给出片服务及其 AI 生图供应商作为参考。',
+        points ? '生成图片：消耗 ' + points + ' 积分 / 张。成功后扣减，失败自动退还。' : fee && '生成图片：' + yuan(fee) + ' / 张。成功后扣费，失败不扣费。',
+      ].filter(Boolean);
       if (notice.length && !window.confirm(notice.join('\n') + '\n继续生成？')) throw new Error('已取消生成。');
-      entry = { signature, key: uuid(), fee };
+      entry = { signature, key: uuid(), fee, ...(points ? { points } : {}) };
       state.pendingImages[slot] = entry;
       store();
     }
@@ -757,8 +878,8 @@
       try {
         const upload = new FormData();
         upload.append('image', await materialJpeg(referenceId), 'reference.jpg');
-        if (origin !== remoteAddress()) throw new Error('出片服务已变更，请重试。');
-        const photo = await remote('/assets?kind=product', { method: 'POST', body: upload, signal: AbortSignal.timeout(30000) });
+        if (origin !== imageServiceOrigin()) throw new Error('出片服务已变更，请重试。');
+        const photo = await callImageService('/assets?kind=product', { method: 'POST', body: upload, signal: AbortSignal.timeout(30000) });
         if (!photo?.id) throw new Error('参考图上传未确认，请重试。');
         entry.referenceId = photo.id;
         store();
@@ -769,10 +890,11 @@
       }
     }
     try {
-      if (origin !== remoteAddress()) throw new Error('出片服务已变更，请重试。');
-      const { id } = await remote('/studio/images', {
+      if (origin !== imageServiceOrigin()) throw new Error('出片服务已变更，请重试。');
+      const { id } = await callImageService('/studio/images', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': entry.key },
-        body: JSON.stringify({ kind, prompt, ...(entry.fee ? { walletQuoteFen: entry.fee } : {}),
+        body: JSON.stringify({ kind, prompt,
+          ...(entry.points ? { paymentMethod: 'points', pointsQuote: entry.points } : entry.fee ? { walletQuoteFen: entry.fee } : {}),
           ...(entry.referenceId ? { referenceId: entry.referenceId } : {}) }),
         signal: AbortSignal.timeout(15000),
       });
@@ -780,6 +902,7 @@
       state.imageRequests = { ...state.imageRequests, [id]: { kind, origin, signature } };
       delete state.pendingImages[slot];
       store();
+      if (pointsBilling?.enabled && (connected() || previewSim) && control('account-entry-credits-title')) void refreshBenefits(accountVisit);
       return { id };
     } catch (error) {
       if ([400, 402, 409, 413, 415, 422, 429].includes(error.status)) { delete state.pendingImages[slot]; store(); }
@@ -788,18 +911,24 @@
   }
   async function pollImage(pathname) {
     const pending = state.imageRequests?.[pathname.split('/').pop()];
-    if (!pending || (pending.origin && pending.origin !== remoteAddress())) throw new Error('找不到这项生图任务。');
+    const activeOrigin = imageServiceOrigin();
+    if (!pending || (pending.origin && pending.origin !== activeOrigin)) throw new Error('找不到这项生图任务。');
     if (pending.asset) return { state: 'READY', image: await asset(pending.asset) };
-    const result = await remote(pathname);
-    if (result.state === 'FAILED') { pending.failed = true; store(); }
+    const result = await callImageService(pathname);
+    if (result.state === 'FAILED') {
+      pending.failed = true;
+      store();
+      if (pointsBilling?.enabled && (connected() || previewSim) && control('account-entry-credits-title')) void refreshBenefits(accountVisit);
+    }
     if (result.state !== 'READY') return result;
     const target = new URL(result.image.url);
-    if (target.origin !== remoteAddress() || !target.pathname.startsWith('/studio-image/')) throw new Error('图片地址无效。');
+    if (target.origin !== activeOrigin || !target.pathname.startsWith('/studio-image/')) throw new Error('图片地址无效。');
     const image = await fetch(target, { redirect: 'error' });
     if (!image.ok) throw new Error('无法下载 AI 图片。');
     result.image = await keepImage(await image.blob(), pending.kind, true);
     pending.asset = result.image.id;
     store();
+    if (pointsBilling?.enabled && (connected() || previewSim) && control('account-entry-credits-title')) void refreshBenefits(accountVisit);
     return result;
   }
 
@@ -811,6 +940,7 @@
     if (pathname === '/session' && method === 'POST') return openServiceSession(body.androidCode, options.signal);
     if (pathname === '/session' && method === 'DELETE') {
       profileAvatarUrl = '';
+      localStorage.removeItem(fixedPreviewSessionKey);
       saveAccount(null);
       clearServiceSession();
       return;
@@ -881,9 +1011,11 @@
     }
     if (pathname.startsWith('/studio/store-presets/')) {
       const id = pathname.split('/').pop();
+      const targetPreset = (state.storePresets || []).find(item => item.id === id);
       state.storePresets = (state.storePresets || []).filter(item => item.id !== id);
       const clearOrphans = !state.storePresets.length;
-      const removedProducts = new Set((state.products || []).filter(item => item.storeId === id || (clearOrphans && !item.storeId)).map(item => item.id));
+      const removedProductsList = (state.products || []).filter(item => item.storeId === id || (clearOrphans && !item.storeId));
+      const removedProducts = new Set(removedProductsList.map(item => item.id));
       state.products = (state.products || []).filter(item => !removedProducts.has(item.id));
       if (removedProducts.has(state.draft?.productId)) state.draft.productId = '';
       if (state.activeStoreId === id) {
@@ -897,6 +1029,10 @@
         }
       }
       store();
+      cleanupUnreferencedIds([
+        ...(targetPreset?.environmentIds || []),
+        ...removedProductsList.flatMap(item => item.photos || []),
+      ]);
       return null;
     }
     if (pathname.startsWith('/studio/environment/')) {
@@ -907,7 +1043,9 @@
           ? { ...item, environmentIds: state.environment.slice() }
           : item));
       }
-      store(); return;
+      store();
+      cleanupUnreferencedIds([removedId]);
+      return;
     }
     if (pathname === '/studio/settings') { state.settings = body; store(); showService(); return; }
     if (pathname.startsWith('/studio/draft/')) { Object.assign(state.draft, body); store(); return; }
@@ -918,6 +1056,7 @@
         if (state.avatarMeta) delete state.avatarMeta[id];
         if (state.draft?.avatarId === id) state.draft.avatarId = '';
         store();
+        cleanupUnreferencedIds([id]);
         return null;
       }
       if (body.name !== undefined || body.description !== undefined) {
@@ -938,9 +1077,11 @@
     }
     if (pathname.startsWith('/studio/products/') && method === 'DELETE') {
       const id = pathname.split('/').pop();
+      const targetProd = state.products.find(item => item.id === id);
       state.products = state.products.filter(item => item.id !== id);
       if (state.draft?.productId === id) state.draft.productId = '';
       store();
+      if (targetProd?.photos) cleanupUnreferencedIds(targetProd.photos);
       return null;
     }
     if (pathname === '/studio/products') {
@@ -959,16 +1100,19 @@
     }
     if (pathname === '/studio/images') {
       const { kind, prompt, referenceId } = body;
-      const origin = remoteAddress();
+      const origin = imageServiceOrigin();
       const signature = JSON.stringify([origin, kind, prompt, referenceId || null]);
       return imageOperation(signature, () => startImage(kind, prompt, referenceId, origin, signature));
     }
     if (pathname.startsWith('/studio/images/')) {
-      return imageOperation(remoteAddress() + pathname, () => pollImage(pathname));
+      return imageOperation(imageServiceOrigin() + pathname, () => pollImage(pathname));
     }
-    if (pathname === '/android/product-prompt') return remote(pathname, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
+    if (pathname === '/android/product-prompt') {
+      const call = (!connected() && previewSim && state.remoteAI) ? fixedPreviewRequest : remote;
+      return call(pathname, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+    }
     if (pathname === '/draft') {
       const product = state.products.find(item => item.id === body.productId);
       const template = (await dataset).templates.find(item => item.id === body.templateId);
@@ -996,8 +1140,8 @@
     }
     if (pathname === '/jobs' && !connected()) {
       if (!previewSim) return [];
-      const fixed = await fixedPreviewRequest(pathname);
-      return [...fixed, ...loadDemoJobs().map(resolveDemoJob)];
+      const fixed = await fixedPreviewRequest(path);
+      return path.includes('before=') ? fixed : [...fixed, ...loadDemoJobs().map(resolveDemoJob)];
     }
     if (pathname.startsWith('/jobs/') && !connected() && previewSim && !pathname.slice('/jobs/'.length).startsWith('demo-')) {
       return fixedPreviewRequest(pathname, options);
@@ -1024,7 +1168,7 @@
       if (!job) throw new Error('找不到该作品任务。');
       return resolveDemoJob(job);
     }
-    if (pathname.startsWith('/jobs')) return remote(pathname);
+    if (pathname.startsWith('/jobs')) return remote(path);
     throw new Error('当前操作在 Android 版不可用。');
   }
   function getVideo(url, title, share) {
@@ -1052,30 +1196,103 @@
   }
   let rechargeAmount = 0, rechargeBusy = false, sdkActive = false, merchantOrder = null, canResume = false;
   let accountVisit = 0;
-  let walletAvailable = false, acceptingNewOrders = false, walletBilling = null, walletSync = null;
+  let walletAvailable = false, acceptingNewOrders = false, walletBilling = null, templatePrices = null, pointsBilling = null, commerceChannels = null, lastWalletBalanceFen = 0, walletSync = null;
   let benefits = null, benefitsRead = 0;
+  function syncAssetEntryCards() {
+    const vipCard = control('open-vip-sheet');
+    const creditsCard = control('open-credits-sheet');
+    const vipActive = Boolean(benefits?.memberActive);
+    const pts = benefits?.points || 0;
+    const held = benefits?.heldPoints || 0;
+    const funded = pts > 0 || held > 0;
+    if (vipCard) vipCard.classList.toggle('is-vip-active', vipActive);
+    if (creditsCard) creditsCard.classList.toggle('is-credits-funded', funded);
+    if (control('account-entry-vip-tag')) {
+      control('account-entry-vip-tag').textContent = vipActive ? 'VIP 已开通' : (benefits?.memberUntil ? '已过期' : '未开通');
+    }
+    if (control('account-entry-vip-title')) {
+      control('account-entry-vip-title').textContent = vipActive ? (benefits.memberLabel || '会员已开通') : '会员套餐';
+    }
+    if (control('account-entry-vip-sub')) {
+      control('account-entry-vip-sub').textContent = vipActive && benefits.memberUntil
+        ? `有效期至 ${new Date(benefits.memberUntil).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })} ›`
+        : '月卡 / 季卡 / 年卡套餐 ›';
+    }
+    if (control('account-entry-credits-tag')) {
+      control('account-entry-credits-tag').textContent = (pts > 0 || held > 0) ? '已生效' : '积分充值';
+    }
+    if (control('account-entry-credits-title')) {
+      control('account-entry-credits-title').textContent = (pts > 0 || held > 0) ? `${pts} 积分` : '我的积分';
+    }
+    if (control('account-entry-balance')) {
+      if (pts > 0 || held > 0) {
+        control('account-entry-balance').textContent = (held > 0 ? `冻结 ${held} 积分 · 点击充值或查明细` : '点击充值或查明细') + ' ›';
+      } else {
+        control('account-entry-balance').textContent = '0 积分 · 点击立即充值 ›';
+      }
+    }
+    syncLedgerSummary();
+  }
+  function syncLedgerSummary() {
+    const ptsEl = control('ledger-stat-points');
+    const heldEl = control('ledger-stat-held');
+    const memberEl = control('ledger-stat-member');
+    if (ptsEl) ptsEl.textContent = String(benefits?.points ?? 0);
+    if (heldEl) heldEl.textContent = String(benefits?.heldPoints ?? 0);
+    if (memberEl) {
+      if (!connected() && !previewSim) {
+        memberEl.textContent = '连接服务后可查看实时充值与扣分明细';
+      } else if (benefits?.memberActive) {
+        const until = benefits.memberUntil
+          ? new Date(benefits.memberUntil).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })
+          : '';
+        memberEl.textContent = `${benefits.memberLabel || '会员已开通'}${until ? ' · 有效期至 ' + until : ''}`;
+      } else if (benefits?.memberUntil) {
+        memberEl.textContent = '会员已过期 · 剩余积分可继续使用';
+      } else {
+        memberEl.textContent = '未开通会员 · 支持按需充值积分';
+      }
+    }
+  }
   function clearBenefits() {
     benefits=null;
     benefitsRead++;
+    syncAssetEntryCards();
     const summary=control('benefits-summary');
-    if (!summary) return;
-    summary.textContent='连接服务后查看会员和积分。';
-    for (const id of ['benefits-contact','benefits-identity']) { const element=control(id); element.hidden=true; element.open=false; }
-    control('benefits-owner').value='';
-    control('benefits-phone-state').textContent='';
-    control('benefits-contact-status').textContent='';
-    control('benefits-contact-form').reset();
+    if (summary) summary.textContent='连接服务后查看会员和积分。';
+    for (const id of ['benefits-contact','benefits-identity']) {
+      const element=control(id);
+      if (element) { element.hidden=true; element.open=false; }
+    }
+    if (control('benefits-owner')) control('benefits-owner').value='';
+    if (control('benefits-phone-state')) control('benefits-phone-state').textContent='';
+    if (control('benefits-contact-status')) control('benefits-contact-status').textContent='';
+    if (control('benefits-contact-form')) control('benefits-contact-form').reset();
   }
   function displayBenefits(data) {
     benefits=data;
     const membership=data.memberActive?data.memberLabel+' · 有效至 '+new Date(data.memberUntil).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'}):
       data.memberUntil?'会员已结束':'未开通会员';
-    control('benefits-summary').textContent=membership+'　·　积分余额 '+data.points+' 分';
-    control('benefits-identity').hidden=false;
-    control('benefits-owner').value=data.owner;
-    control('benefits-contact').hidden=false;
-    control('benefits-phone-state').textContent=data.contactMasked?'已提供 '+data.contactMasked+'（未验证）':'尚未提供售后联系手机。';
-    control('benefits-revoke-phone').hidden=!data.contactMasked;
+    const held = data.heldPoints ? `（冻结 ${data.heldPoints} 分）` : '';
+    syncAssetEntryCards();
+    if (control('benefits-summary')) control('benefits-summary').textContent = membership + '　·　可用积分 ' + data.points + ' 分' + held;
+    if (!walletBilling && (pointsBilling?.enabled || data.earnedPoints > 0 || data.points > 0)) {
+      const home = control('home-wallet-balance');
+      if (home) { home.textContent = ''; home.hidden = true; }
+      if (control('make-balance')) control('make-balance').textContent = data.points + ' 积分';
+      if (control('make-held')) control('make-held').textContent = (data.heldPoints || 0) + ' 积分';
+    }
+    showService();
+    if (control('benefits-identity')) control('benefits-identity').hidden=false;
+    if (control('benefits-owner')) control('benefits-owner').value=data.owner;
+    if (control('feedback-owner-copy')) control('feedback-owner-copy').value = data.owner;
+    if (control('benefits-contact')) control('benefits-contact').hidden=false;
+    if (control('benefits-phone-state')) {
+      control('benefits-phone-state').textContent = data.contactMasked
+        ? '已绑定 ' + data.contactMasked + (data.contactSource?.includes('核验') ? '（短信已核验）' : '（未验证）')
+        : '尚未提供售后联系手机。';
+    }
+    if (control('benefits-revoke-phone')) control('benefits-revoke-phone').hidden=!data.contactMasked;
   }
   function benefitRequest(path,options) {
     if (connected()) return remote(path,options);
@@ -1083,23 +1300,28 @@
     throw new Error('请先开通并连接出片服务。');
   }
   async function refreshBenefits(visit) {
-    if (!control('benefits-summary')) return;
+    if (!control('account-entry-credits-title') && !control('benefits-summary')) return;
     clearBenefits();
     if (!connected() && !previewSim) return;
     const read=benefitsRead;
-    control('benefits-summary').textContent='正在查询账户权益…';
+    if (control('benefits-summary')) control('benefits-summary').textContent='正在查询账户权益…';
     try {
       const info=await benefitRequest('/account/benefits',{signal:AbortSignal.timeout(6000)});
       if (read===benefitsRead && visit===accountVisit) displayBenefits(info);
     } catch(error) {
-      if (read===benefitsRead && visit===accountVisit) control('benefits-summary').textContent=error.message || '暂时无法查询账户权益，请刷新重试。';
+      if (read===benefitsRead && visit===accountVisit && control('benefits-summary')) {
+        control('benefits-summary').textContent=error.message || '暂时无法查询账户权益，请刷新重试。';
+      }
     }
   }
   let profileAvatarUrl = '';
   const termsVersion = 'stellar-recharge-v1';
   const yuan = fen => '¥' + (fen / 100).toFixed(2);
-  function videoQuote(plan) {
-    return plan ? (plan.duration === 15 ? walletBilling?.presenterVideoFen : null) : walletBilling?.videoFen;
+  function videoQuote(target) {
+    const duration = target?.presenterRemix?.duration ?? target?.aiRemix?.duration ?? target?.duration;
+    return Number.isInteger(duration)
+      ? (templatePrices?.[duration] ?? (duration === 15 ? walletBilling?.presenterVideoFen : null))
+      : walletBilling?.videoFen;
   }
   function readAccount() {
     try { return JSON.parse(localStorage.getItem(accountKey) || 'null'); }
@@ -1126,50 +1348,61 @@
   function showService() {
     const serviceConfigured = connected();
     const profile = readAccount();
-    const loggedIn = serviceConfigured || Boolean(profile?.label);
+    const phoneAuthed = profile?.mode === 'phone' && Boolean(previewSim ? localStorage.getItem(fixedPreviewSessionKey) : serviceConfigured);
+    const canGenerateCloud = serviceConfigured || Boolean(previewSim && state.remoteApimart);
+    const loggedIn = serviceConfigured || phoneAuthed || Boolean(profile?.label);
     const template = bundledTemplates?.find(item => item.id === state.settings?.templateId);
-    const videoFen = videoQuote(template?.presenterRemix || template?.aiRemix);
+    const templatePlan = template?.presenterRemix || template?.aiRemix;
+    const duration = templatePlan?.duration ?? 15;
+    const videoFen = videoQuote(templatePlan);
     const quoted = Number.isSafeInteger(videoFen);
+    const ptsCost = pointsBilling?.enabled
+      ? (pointsBilling.videoPrices?.[duration] ?? (templatePlan ? Math.round((duration / 15) * 100) : pointsBilling.defaultVideoPoints))
+      : null;
+    const ptsActive = Boolean(ptsCost && (!benefits || benefits.points >= ptsCost || !quoted));
     const output = control('checkout-price');
-    if (output) output.value = quoted ? yuan(videoFen) : !serviceConfigured ? '待开通' : walletBilling ? '暂不可用' : '暂未提供';
+    if (output) output.value = ptsActive ? `${ptsCost} 积分` : quoted ? yuan(videoFen) : !canGenerateCloud ? '待开通' : walletBilling ? '暂不可用' : '暂未提供';
     const label = control('checkout-label');
-    if (label) label.textContent = quoted ? '15 秒视频' : '生成费用';
+    if (label) label.textContent = ptsActive || quoted ? `${duration} 秒视频` : '生成费用';
     const note = control('make-service-note');
     if (note) {
-      note.textContent = !serviceConfigured ? (profile?.label ? '当前为本地体验账号，接入出片服务后可提交生成。' : '设备开通出片服务后可提交生成。') :
+      note.textContent = !canGenerateCloud ? (profile?.label ? '当前为本地体验账号，接入出片服务后可提交生成。' : '设备开通出片服务后可提交生成。') :
+        ptsActive ? `成片通过校验后扣减 ${ptsCost} 积分，失败自动退还。` :
         quoted ? '成片通过校验后扣费，失败会释放预占。' :
         walletBilling ? '当前服务暂未开放付费视频。' : '';
       note.hidden = !note.textContent;
     }
     const makeLogin = control('make-login-prompt');
-    if (makeLogin) makeLogin.hidden = serviceConfigured;
+    if (makeLogin) makeLogin.hidden = serviceConfigured || phoneAuthed;
     const quickPrice = control('quick-price-pill');
     if (quickPrice) {
-      quickPrice.hidden = !quoted;
-      if (quoted) quickPrice.textContent = `约 ${yuan(videoFen)}/条`;
+      quickPrice.hidden = !ptsActive && !quoted;
+      if (ptsActive) quickPrice.textContent = `约 ${ptsCost} 积分/条`;
+      else if (quoted) quickPrice.textContent = `约 ${yuan(videoFen)}/条`;
       quickPrice.classList.remove('is-action');
     }
     const quickNote = control('quick-ai-note');
     if (quickNote) {
-      quickNote.textContent = !serviceConfigured
+      quickNote.textContent = !canGenerateCloud
         ? (previewSim ? '选择模板可用自己的素材在本机试剪。无模板自由创作将播放预置示例。' : '可在本机准备分镜，开通出片服务后即可提交生成。')
-        : quoted ? 'AI 自动编排完成，成片通过校验后扣费，失败不扣费' :
+        : ptsActive ? `AI 自动编排完成，成片通过校验后扣减 ${ptsCost} 积分，失败自动退还` :
+          quoted ? 'AI 自动编排完成，成片通过校验后扣费，失败不扣费' :
           walletBilling ? '当前服务暂未开放付费视频' : '';
       quickNote.hidden = !quickNote.textContent;
     }
     const quickLogin = control('quick-login-prompt');
     if (quickLogin) quickLogin.hidden = serviceConfigured || previewSim;
     const billing = control('make-billing');
-    if (billing) billing.hidden = !walletBilling;
+    if (billing) billing.hidden = !walletBilling && !pointsBilling?.enabled;
     const status = control('account-service-state');
     if (status) {
-      status.textContent = serviceConfigured ? '已开通' : profile?.label ? '本地体验' : '待开通';
-      status.dataset.state = serviceConfigured ? 'active' : profile?.label ? 'demo' : 'idle';
+      status.textContent = serviceConfigured ? '已开通' : phoneAuthed ? '已登录' : profile?.label ? '本地体验' : '待开通';
+      status.dataset.state = (serviceConfigured || phoneAuthed) ? 'active' : profile?.label ? 'demo' : 'idle';
     }
     const userLabel = control('account-user-label');
-    if (userLabel) userLabel.textContent = profile?.nickname || profile?.label || (serviceConfigured ? '试点授权商户' : '未登录账号');
+    if (userLabel) userLabel.textContent = profile?.nickname || profile?.label || (serviceConfigured ? '已接入创作者' : '未登录账号');
     const userId = control('account-user-id');
-    if (userId) userId.textContent = loggedIn ? `ID: SG-${installation.slice(0, 6).toUpperCase()}` : 'ID: 未绑定';
+    if (userId) userId.textContent = loggedIn ? `ID: SG-${(benefits?.owner || installation).slice(0, 6).toUpperCase()}` : 'ID: 未绑定';
     const shopName = control('account-shop-name');
     if (shopName) shopName.textContent = state.store?.name || '未设门店';
     const avatar = control('account-avatar');
@@ -1196,11 +1429,11 @@
       }
     }
     const authActions = control('account-auth-actions');
-    if (authActions) authActions.hidden = serviceConfigured;
+    if (authActions) authActions.hidden = serviceConfigured || phoneAuthed;
     const loginOpen = control('account-login-open');
     if (loginOpen) {
-      loginOpen.hidden = serviceConfigured;
-      loginOpen.textContent = profile?.label || activationOrigin() ? '开通出片服务' : '登录 / 本地体验';
+      loginOpen.hidden = serviceConfigured || phoneAuthed;
+      loginOpen.textContent = (profile?.label || activationOrigin()) && !previewSim ? '开通出片服务' : '立即登录';
     }
     const profileLogoutBtn = control('profile-logout-btn');
     if (profileLogoutBtn) profileLogoutBtn.hidden = !loggedIn;
@@ -1212,15 +1445,13 @@
   function showWallet(wallet) {
     const { balanceFen, spentFen, heldFen } = wallet;
     if (!Number.isSafeInteger(balanceFen) || balanceFen < 0) throw new Error('Invalid wallet balance');
+    lastWalletBalanceFen = balanceFen;
     const text = '可用余额：' + yuan(balanceFen);
     const label = control('account-wallet-balance');
     if (label && label.textContent !== text) label.textContent = text;
-    const entryBalance = control('account-entry-balance');
-    if (entryBalance) entryBalance.textContent = text + ' ›';
+    syncAssetEntryCards();
     const home = control('home-wallet-balance');
-    const homeText = '余额 ' + yuan(balanceFen);
-    if (home.textContent !== homeText) home.textContent = homeText;
-    home.hidden = false;
+    if (home) { home.textContent = ''; home.hidden = true; }
     const make = control('make-balance');
     const makeText = yuan(balanceFen);
     if (make && make.textContent !== makeText) make.textContent = makeText;
@@ -1235,8 +1466,9 @@
     }
   }
   function clearWalletDisplay() {
+    lastWalletBalanceFen = 0;
     if (control('account-wallet-balance')) control('account-wallet-balance').textContent = '可用余额：暂不可查';
-    if (control('account-entry-balance')) control('account-entry-balance').textContent = '可用余额：暂不可查 ›';
+    syncAssetEntryCards();
     if (control('account-wallet-usage')) control('account-wallet-usage').hidden = true;
     if (control('home-wallet-balance')) control('home-wallet-balance').hidden = true;
     if (control('make-balance')) control('make-balance').textContent = '暂不可查';
@@ -1333,13 +1565,18 @@
       filter();
       if (!input.value) setOpen(false);
     });
-    input.addEventListener('blur', () => {
-      if (!input.value.trim()) setOpen(false);
+    input.addEventListener('blur', event => {
+      if (event.relatedTarget && form.contains(event.relatedTarget)) return;
+      setTimeout(() => {
+        if (!form.contains(document.activeElement) && !input.value.trim()) setOpen(false);
+      }, 150);
     });
     clear.onclick = () => {
+      const hadQuery = Boolean(input.value);
       input.value = '';
       filter();
-      setOpen(false);
+      if (hadQuery) input.focus();
+      else setOpen(false);
     };
     form.onsubmit = event => { event.preventDefault(); input.blur(); };
     form.addEventListener('keydown', event => {
@@ -1365,7 +1602,7 @@
     const account = control('android-account');
     const contactForm=control('benefits-contact-form');
     if (contactForm) {
-      control('benefits-refresh').onclick=()=>{void refreshBenefits(accountVisit);};
+      if (control('benefits-refresh')) control('benefits-refresh').onclick=()=>{void refreshBenefits(accountVisit);};
       async function changeContact(remove) {
         if (!benefits || contactForm.dataset.saving==='true') return;
         const visit=accountVisit,read=benefitsRead,contactVersion=benefits.contactVersion;
@@ -1422,6 +1659,7 @@
 
       termsAccepted = false;
       agreement.checked = false;
+      if (control('wallet-cash-section')) control('wallet-cash-section').hidden = true;
       paymentStatus('支付宝充值暂未开通，不会扣款。');
       updateRecharge();
       if (window.StellarShowTab) window.StellarShowTab('account');
@@ -1442,6 +1680,7 @@
         if (quote?.enabled !== true || quote.termsVersion !== termsVersion || !Number.isSafeInteger(quote.amountFen) || quote.amountFen <= 0 || account.hidden || visit !== accountVisit) return;
         const wallet = await syncWallet();
         if (!wallet || account.hidden || visit !== accountVisit) return;
+        if (control('wallet-cash-section')) control('wallet-cash-section').hidden = false;
         rechargeAmount = quote.amountFen;
         amount.textContent = '本次充值：¥' + (rechargeAmount / 100).toFixed(2);
         amount.hidden = false;
@@ -1452,7 +1691,12 @@
           merchantOrder = current;
           await checkOrder(current);
         }
-      } catch { /* No live merchant setup, so no payment action is enabled. */ }
+      } catch (error) {
+        if (account.hidden || visit !== accountVisit) return;
+        paymentStatus(error?.name === 'TimeoutError' || error instanceof TypeError
+          ? '网络连接超时，请检查网络后重新进入个人页刷新积分与权益状态。'
+          : (error?.message || '暂未获取到权益状态，请稍后重试。'));
+      }
       finally { updateRecharge(); }
     }
     accountButton.onclick = () => openAccount(accountButton);
@@ -1473,9 +1717,10 @@
       const agreeCheck = control('auth-onekey-agree');
       const legalRow = control('auth-legal-check');
       const legalPreview = control('auth-legal-preview');
-      let authMode = 'onekey';
+      let authMode = 'sms';
       let demoCode = '';
       let activation;
+      const smsOrigin = () => (previewSim ? '' : activationOrigin() || (connected() ? remoteAddress() : null));
 
       const setAuthStatus = (text = '', isError = false) => {
         if (!authStatus) return;
@@ -1500,14 +1745,14 @@
         if (onekeyForm) onekeyForm.hidden = authMode !== 'onekey';
         if (smsForm) smsForm.hidden = authMode !== 'sms';
         if (serviceForm) serviceForm.hidden = mode !== 'service';
-        if (modeSwitchBtn) modeSwitchBtn.textContent = mode === 'onekey' ? '手机号本地体验 ›' : '返回本地体验';
+        if (modeSwitchBtn) modeSwitchBtn.textContent = mode === 'sms' ? '本地匿名体验 ›' : '手机号验证码登录 ›';
         if (serviceSwitch) serviceSwitch.hidden = mode === 'service';
         const origin = activationOrigin();
         const available = Boolean(origin && !previewSim);
         if (serviceSubmit) serviceSubmit.disabled = !available || Boolean(activation);
         if (serviceCode) serviceCode.disabled = !available;
         const destination = control('auth-service-origin');
-        if (destination) destination.textContent = previewSim ? '请在服务方提供的 Android 安装包内开通。' :
+        if (destination) destination.textContent = previewSim ? '模拟器已直连本地/云端出片服务，请使用手机号验证码登录。' :
           origin ? '出片服务地址 ' + origin : '此安装包尚未配置出片服务，请向服务方领取联调安装包。';
         setAuthStatus();
         if (legalPreview) legalPreview.hidden = true;
@@ -1520,7 +1765,11 @@
 
       authDialog.querySelectorAll('[data-auth-doc]').forEach(link => {
         link.onclick = () => {
-          const kind = link.dataset.authDoc;
+          const kind = link.dataset.authDoc === 'privacy' ? 'privacy' : 'terms';
+          if (typeof window.StellarOpenLegal === 'function') {
+            window.StellarOpenLegal(kind);
+            return;
+          }
           if (!legalPreview || !legalTexts[kind]) return;
           const sameOpen = !legalPreview.hidden && legalPreview.dataset.doc === kind;
           legalPreview.dataset.doc = kind;
@@ -1538,12 +1787,12 @@
 
       if (modeSwitchBtn) {
         modeSwitchBtn.onclick = () => {
-          setAuthMode(authMode === 'onekey' ? 'sms' : 'onekey');
+          setAuthMode(authMode === 'sms' ? 'onekey' : 'sms');
           if (authMode === 'sms') smsPhoneInput?.focus();
         };
       }
 
-      const openAuth = (mode = activationOrigin() && !previewSim ? 'service' : 'onekey') => {
+      const openAuth = (mode = !previewSim && activationOrigin() ? 'service' : 'sms') => {
         if (agreeCheck) agreeCheck.checked = false;
         if (smsCodeInput) smsCodeInput.value = '';
         if (serviceCode) serviceCode.value = '';
@@ -1553,11 +1802,11 @@
         if (!authDialog.open) authDialog.showModal();
       };
       const loginOpenBtn = control('account-login-open');
-      if (loginOpenBtn) loginOpenBtn.onclick = () => openAuth(readAccount()?.label ? 'service' : undefined);
+      if (loginOpenBtn) loginOpenBtn.onclick = () => openAuth();
       const makeLoginBtn = control('make-login-prompt');
-      if (makeLoginBtn) makeLoginBtn.onclick = () => openAuth('service');
+      if (makeLoginBtn) makeLoginBtn.onclick = () => openAuth(previewSim ? 'sms' : 'service');
       const quickLoginBtn = control('quick-login-prompt');
-      if (quickLoginBtn) quickLoginBtn.onclick = () => openAuth('service');
+      if (quickLoginBtn) quickLoginBtn.onclick = () => openAuth(previewSim ? 'sms' : 'service');
       const quickPricePill = control('quick-price-pill');
       if (quickPricePill) quickPricePill.onclick = () => { if (!connected()) openAuth(); };
       const authCloseBtn = control('auth-close');
@@ -1594,11 +1843,36 @@
       };
 
       if (smsSendBtn) {
-        smsSendBtn.onclick = () => {
+        smsSendBtn.onclick = async () => {
           const phone = (smsPhoneInput?.value || '').trim();
-          if (!/^1\d{10}$/.test(phone)) return setAuthStatus('请输入正确的 11 位手机号码。', true);
-          demoCode = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-          setAuthStatus('本机体验码 ' + demoCode);
+          if (!/^1[3-9]\d{9}$/.test(phone)) return setAuthStatus('请输入正确的 11 位手机号码。', true);
+          const origin = smsOrigin();
+          if (origin === null) {
+            demoCode = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+            if (smsCodeInput && !smsCodeInput.value) smsCodeInput.value = demoCode;
+            return setAuthStatus('本机体验码 ' + demoCode);
+          }
+          smsSendBtn.disabled = true;
+          setAuthStatus('正在发送验证码…');
+          try {
+            const response = await fetch(origin + '/api/auth/sms/send', {
+              method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ phone }), signal: AbortSignal.timeout(8000),
+            });
+            const reply = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(reply.message || '验证码发送失败，请稍后重试。');
+            if (reply.devCode) {
+              demoCode = '';
+              if (smsCodeInput) smsCodeInput.value = reply.devCode;
+              setAuthStatus('测试验证码 ' + reply.devCode);
+            } else {
+              setAuthStatus('验证码已发送至尾号 ' + phone.slice(-4) + '，请注意查收。');
+            }
+          } catch (error) {
+            setAuthStatus(error?.message || '验证码发送失败，请稍后重试。', true);
+          } finally {
+            smsSendBtn.disabled = false;
+          }
         };
       }
 
@@ -1614,19 +1888,60 @@
       }
 
       if (smsForm) {
-        smsForm.onsubmit = event => {
+        smsForm.onsubmit = async event => {
           event.preventDefault();
           const phone = (smsPhoneInput?.value || '').trim();
           const code = (smsCodeInput?.value || '').trim();
-          if (!/^1\d{10}$/.test(phone)) return setAuthStatus('请输入正确的 11 位手机号码。', true);
-          if (!demoCode || code !== demoCode) return setAuthStatus('请查看并输入本页的 6 位体验码。', true);
+          if (!/^1[3-9]\d{9}$/.test(phone)) return setAuthStatus('请输入正确的 11 位手机号码。', true);
+          if (!/^\d{6}$/.test(code)) return setAuthStatus('请先获取并输入 6 位验证码。', true);
           if (!requireLegalAgree()) return;
+          const origin = smsOrigin();
           const masked = phone.slice(0, 3) + '****' + phone.slice(7);
-          const prev = readAccount() || {};
-          saveAccount({ ...prev, mode: 'sms', label: prev.nickname || masked, loggedInAt: Date.now() });
-          if (smsCodeInput) smsCodeInput.value = '';
-          showService();
-          authDialog.close();
+          if (origin === null) {
+            if (!demoCode || code !== demoCode) return setAuthStatus('请查看并输入本页的 6 位体验码。', true);
+            const prev = readAccount() || {};
+            saveAccount({ ...prev, mode: 'sms', label: prev.nickname || masked, loggedInAt: Date.now() });
+            if (smsCodeInput) smsCodeInput.value = '';
+            showService();
+            authDialog.close();
+            return;
+          }
+          const smsSubmitBtn = control('auth-sms-submit');
+          if (smsSubmitBtn) smsSubmitBtn.disabled = true;
+          setAuthStatus('正在登录…');
+          try {
+            const response = await fetch(origin + '/api/auth/sms/verify', {
+              method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ phone, code }), signal: AbortSignal.timeout(10000),
+            });
+            const reply = await response.json().catch(() => ({}));
+            if (!response.ok || !reply.token) throw new Error(reply.message || '登录失败，请检查验证码。');
+            if (previewSim) {
+              localStorage.setItem(fixedPreviewSessionKey, reply.token);
+              saveCapabilities(reply);
+            } else {
+              if (native?.setBackend && !native.setBackend(origin)) throw new Error('设备无法连接此服务地址。');
+              localStorage.removeItem(sessionKey);
+              localStorage.setItem(endpointKey, origin);
+              localStorage.setItem(sessionKey, reply.token);
+              capabilityRefresh = null;
+              saveCapabilities(reply);
+            }
+            const prev = readAccount() || {};
+            const phoneLabel = reply.phoneMasked || masked;
+            switchWorkspaceForPhone(phoneLabel);
+            saveAccount({ ...prev, mode: 'phone', phoneMasked: phoneLabel, label: prev.nickname || phoneLabel, loggedInAt: Date.now() });
+            onServiceFeaturesChanged?.();
+            if (smsCodeInput) smsCodeInput.value = '';
+            showService();
+            authDialog.close();
+            if (!account.hidden) await openAccount(accountButton);
+            else void refreshBenefits(accountVisit);
+          } catch (error) {
+            setAuthStatus(error?.message || '登录失败，请重试。', true);
+          } finally {
+            if (smsSubmitBtn) smsSubmitBtn.disabled = false;
+          }
         };
       }
     }
@@ -1824,14 +2139,27 @@
       const vipCards = Array.from(walletSheet.querySelectorAll('.vip-tier-card'));
       const vipSubscribeBtn = control('vip-subscribe-btn');
       const vipNote = control('vip-payment-note');
+      const pointsCards = Array.from(walletSheet.querySelectorAll('.points-pack-card'));
+      const pointsBuyBtn = control('points-buy-btn');
+      const pointsBuyNote = control('points-buy-note');
       const selectedVip = () => vipCards.find(card => card.getAttribute('aria-pressed') === 'true') || vipCards[0] || null;
+      const selectedPack = () => pointsCards.find(card => card.getAttribute('aria-pressed') === 'true') || pointsCards[0] || null;
       const syncVipPlan = () => {
         const current = selectedVip();
         if (!current) return;
         const planName = current.dataset.vipName || '商家会员';
         const planPrice = current.dataset.vipPrice || '';
-        if (vipSubscribeBtn) vipSubscribeBtn.textContent = `查看${planName}开通说明`;
+        if (vipSubscribeBtn) vipSubscribeBtn.textContent = `立即开通${planName.split('（')[0]} · ${planPrice.split('/')[0]}`;
         if (vipNote) vipNote.textContent = `当前方案为${planName}，方案价 ${planPrice}。`;
+      };
+      const syncPointsPack = () => {
+        const current = selectedPack();
+        if (!current) return;
+        const label = current.dataset.pointsLabel || '积分包';
+        const fen = Number(current.dataset.pointsFen || 0);
+        const priceText = fen ? yuan(fen) : '';
+        if (pointsBuyBtn) pointsBuyBtn.textContent = `立即充值 ${label.replace(/(体验包|超值包|店主包|机构包|尊享包)$/, '')} · ${priceText}`;
+        if (pointsBuyNote) pointsBuyNote.textContent = `当前选中 ${label}（${priceText}）。`;
       };
       vipCards.forEach(card => {
         card.onclick = () => {
@@ -1839,14 +2167,96 @@
           syncVipPlan();
         };
       });
+      pointsCards.forEach(card => {
+        card.onclick = () => {
+          pointsCards.forEach(item => item.setAttribute('aria-pressed', String(item === card)));
+          syncPointsPack();
+        };
+      });
       syncVipPlan();
-      const showVipInstructions = () => {
-        const current = selectedVip();
-        if (!current || !vipNote) return;
-        vipNote.textContent = `「${current.dataset.vipName}」目前由运营登记开通。请提供「账户权益」中的服务用户编号，开通后刷新查看有效期和积分。`;
-      };
+      syncPointsPack();
+
+      let commerceBusy = false;
+      async function purchaseSku({ kind, skuId, label, amountFen, triggerBtn, noteEl }) {
+        if (commerceBusy) return;
+        if (!connected() && !previewSim) {
+          if (noteEl) noteEl.textContent = '请先登录或接入出片服务后再开通/充值。';
+          return;
+        }
+        if (!termsAccepted) {
+          openTerms(kind === 'membership' ? 'vip' : 'points');
+          return;
+        }
+        const canWallet = Boolean(walletAvailable && commerceChannels?.wallet && lastWalletBalanceFen >= amountFen);
+        const canSandbox = Boolean(commerceChannels?.sandbox || (previewSim && !commerceChannels?.wallet));
+        if (!canWallet && !canSandbox) {
+          if (walletAvailable && noteEl) {
+            noteEl.textContent = `当前账户额度不足（需 ${yuan(amountFen)}），请先完成充值后再开通。`;
+          } else if (noteEl) {
+            const ownerId = benefits?.owner || control('feedback-owner-copy')?.value || '';
+            if (ownerId) { try { await navigator.clipboard?.writeText(ownerId); } catch {} }
+            noteEl.textContent = `线上收银台暂未对接此商品，请联系运营协助开通「${label}」。`;
+          }
+          return;
+        }
+        const channel = canWallet ? 'wallet' : 'sandbox';
+        const confirmMsg = channel === 'wallet'
+          ? `确认使用钱包余额支付 ${yuan(amountFen)} 购买「${label}」并立即到账？`
+          : `测试联调模式：确认模拟购买「${label}」（非真实扣款），立即激活权益并到账积分？`;
+        if (!window.confirm(confirmMsg)) return;
+        commerceBusy = true;
+        if (triggerBtn) triggerBtn.disabled = true;
+        if (noteEl) noteEl.textContent = '正在处理订单并到账…';
+        try {
+          const reply = await benefitRequest('/commerce/orders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': uuid() },
+            body: JSON.stringify({ kind, skuId, channel, confirmNow: channel === 'sandbox' }),
+            signal: AbortSignal.timeout(10000),
+          });
+          if (reply?.benefits) displayBenefits(reply.benefits);
+          if (reply?.wallet) showWallet(reply.wallet);
+          if (pointsBilling) pointsBilling = { ...pointsBilling, enabled: true };
+          else pointsBilling = { enabled: true, imagePoints: 10, videoPrices: { 15: 100, 18: 120, 20: 130, 25: 160, 30: 200, 60: 400 }, defaultVideoPoints: 100 };
+          showService();
+          if (control('android-ledger-sheet')?.open) void loadLedger();
+          if (noteEl) {
+            noteEl.textContent = `已到账「${label}」，当前可用积分 ${reply?.benefits?.points ?? benefits?.points ?? 0} 分。`;
+          }
+        } catch (error) {
+          if (noteEl) noteEl.textContent = error?.message || '订单处理失败，请重试。';
+        } finally {
+          commerceBusy = false;
+          if (triggerBtn) triggerBtn.disabled = false;
+        }
+      }
       if (vipSubscribeBtn) {
-        vipSubscribeBtn.onclick = showVipInstructions;
+        vipSubscribeBtn.onclick = () => {
+          const current = selectedVip();
+          if (!current) return;
+          void purchaseSku({
+            kind: 'membership',
+            skuId: current.dataset.vipPlan,
+            label: current.dataset.vipName || '商家会员',
+            amountFen: Number(current.dataset.vipFen || 0),
+            triggerBtn: vipSubscribeBtn,
+            noteEl: vipNote,
+          });
+        };
+      }
+      if (pointsBuyBtn) {
+        pointsBuyBtn.onclick = () => {
+          const current = selectedPack();
+          if (!current) return;
+          void purchaseSku({
+            kind: 'points',
+            skuId: current.dataset.pointsSku,
+            label: current.dataset.pointsLabel || '积分包',
+            amountFen: Number(current.dataset.pointsFen || 0),
+            triggerBtn: pointsBuyBtn,
+            noteEl: pointsBuyNote,
+          });
+        };
       }
       const vipTermsBtn = control('vip-open-terms');
       if (vipTermsBtn && termsDialog) vipTermsBtn.onclick = () => openTerms();
@@ -1858,15 +2268,308 @@
           termsAccepted = true;
           termsDialog.close();
           syncVipPlan();
+          syncPointsPack();
           if (action === 'recharge' && !control('account-recharge').disabled) {
             control('account-recharge').click();
+          } else if (action === 'vip' && vipSubscribeBtn) {
+            vipSubscribeBtn.click();
+          } else if (action === 'points' && pointsBuyBtn) {
+            pointsBuyBtn.click();
           }
         };
       }
+      const legalDialog = control('android-legal-dialog');
+      const openLegal = (tab = 'terms') => {
+        if (!legalDialog) return openTerms();
+        legalDialog.querySelectorAll('[data-legal-tab]').forEach(btn => {
+          const active = btn.dataset.legalTab === tab;
+          btn.setAttribute('aria-selected', String(active));
+        });
+        if (control('legal-panel-terms')) control('legal-panel-terms').hidden = tab !== 'terms';
+        if (control('legal-panel-privacy')) control('legal-panel-privacy').hidden = tab !== 'privacy';
+        if (!legalDialog.open) legalDialog.showModal();
+      };
+      if (legalDialog) {
+        control('legal-dialog-close').onclick = () => legalDialog.close();
+        legalDialog.querySelectorAll('[data-legal-tab]').forEach(btn => {
+          btn.onclick = () => openLegal(btn.dataset.legalTab);
+        });
+        const openRech = control('legal-open-recharge-terms');
+        if (openRech) openRech.onclick = () => { legalDialog.close(); openTerms(); };
+      }
       const termsBtn = control('account-jump-terms');
-      if (termsBtn && termsDialog) termsBtn.onclick = () => openTerms();
+      if (termsBtn) termsBtn.onclick = () => openLegal('terms');
       const walletTermsBtn = control('wallet-open-terms');
       if (walletTermsBtn && termsDialog) walletTermsBtn.onclick = () => openTerms();
+      window.StellarOpenLegal = openLegal;
+    }
+    const ledgerSheet = control('android-ledger-sheet');
+    const ledgerList = control('benefits-ledger-list');
+    const ledgerRefresh = control('ledger-refresh');
+    const ledgerStatusNote = control('ledger-status-note');
+    let ledgerItems = [];
+    let ledgerFilter = 'all';
+    let ledgerFetchBusy = false;
+
+    function classifyLedgerItem(item) {
+      if (item.kind === 'wallet_credit') return 'credit';
+      if (item.kind === 'points_admin') return (item.pointsDelta ?? 0) >= 0 ? 'credit' : 'debit';
+      return 'debit';
+    }
+
+    function renderLedgerList() {
+      if (!ledgerList) return;
+      const filtered = ledgerFilter === 'all'
+        ? ledgerItems
+        : ledgerItems.filter(item => classifyLedgerItem(item) === ledgerFilter);
+      if (ledgerStatusNote) {
+        if (!ledgerItems.length) {
+          ledgerStatusNote.hidden = true;
+        } else {
+          ledgerStatusNote.textContent = `共显示最近 ${filtered.length} 条记录（最多保留 30 条）`;
+          ledgerStatusNote.hidden = false;
+        }
+      }
+      if (!filtered.length) {
+        const emptyText = ledgerFilter === 'credit'
+          ? '暂无充值入账记录。'
+          : ledgerFilter === 'debit'
+            ? '暂无使用扣分记录。'
+            : '暂无充值或积分变动记录。';
+        ledgerList.innerHTML = `<li class="ledger-empty-state">${emptyText}</li>`;
+        return;
+      }
+      ledgerList.replaceChildren(...filtered.map(item => {
+        const li = document.createElement('li');
+        const category = classifyLedgerItem(item);
+        const isRefunded = item.status === '失败已退还' || item.status === '失败已释放' || (typeof item.pointsDelta === 'number' && item.pointsDelta === 0 && (item.pointsAmount || 0) > 0);
+        const isHeld = item.status === '冻结中' || item.status === '预占中';
+        li.className = 'ledger-row';
+
+        const left = document.createElement('div');
+        left.className = 'ledger-row-main';
+
+        const titleRow = document.createElement('div');
+        titleRow.className = 'ledger-title-row';
+
+        const kindTag = document.createElement('span');
+        kindTag.className = 'ledger-kind-badge ' + (category === 'credit' ? 'is-credit' : isRefunded ? 'is-refund' : isHeld ? 'is-held' : 'is-debit');
+        kindTag.textContent = category === 'credit' ? '充值' : isRefunded ? '退还' : isHeld ? '冻结' : '扣分';
+
+        const strong = document.createElement('strong');
+        strong.textContent = item.title || '账单记录';
+        titleRow.append(kindTag, strong);
+
+        const meta = document.createElement('small');
+        meta.className = 'ledger-meta-line';
+        const dt = item.created ? new Date(item.created).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        meta.textContent = [dt, item.status, item.detail].filter(Boolean).join(' · ');
+
+        left.append(titleRow, meta);
+
+        const rightWrap = document.createElement('div');
+        rightWrap.className = 'ledger-amount-wrap';
+        const right = document.createElement('span');
+        right.className = 'ledger-amount ' + (category === 'credit' ? 'is-credit' : isRefunded ? 'is-refund' : 'is-debit');
+        if (typeof item.pointsDelta === 'number') {
+          if (item.pointsDelta > 0) {
+            right.textContent = `+${item.pointsDelta} 积分`;
+          } else if (item.pointsDelta < 0) {
+            right.textContent = `${item.pointsDelta} 积分`;
+          } else {
+            right.textContent = '已退回';
+            const sub = document.createElement('small');
+            sub.className = 'ledger-amount-sub';
+            sub.textContent = `原 ${item.pointsAmount || 0} 分`;
+            rightWrap.append(right, sub);
+          }
+        } else if (typeof item.amountFenDelta === 'number') {
+          right.textContent = item.amountFenDelta > 0 ? `+${yuan(item.amountFenDelta)}` : item.amountFenDelta < 0 ? `-${yuan(Math.abs(item.amountFenDelta))}` : '已释放';
+        }
+        if (!rightWrap.contains(right)) rightWrap.prepend(right);
+        li.append(left, rightWrap);
+        return li;
+      }));
+    }
+
+    async function loadLedger() {
+      syncLedgerSummary();
+      if (!ledgerList) return;
+      if (!connected() && !previewSim) {
+        ledgerItems = [];
+        if (ledgerStatusNote) ledgerStatusNote.hidden = true;
+        ledgerList.innerHTML = '<li class="ledger-empty-state">请先登录并连接服务后再查看明细。</li>';
+        return;
+      }
+      if (ledgerFetchBusy) return;
+      ledgerFetchBusy = true;
+      if (ledgerRefresh) ledgerRefresh.disabled = true;
+      ledgerList.innerHTML = '<li class="ledger-empty-state">正在读取充值与扣分明细…</li>';
+      try {
+        const { items = [] } = await benefitRequest('/account/ledger', { signal: AbortSignal.timeout(6000) });
+        ledgerItems = Array.isArray(items) ? items : [];
+        renderLedgerList();
+      } catch (error) {
+        if (ledgerStatusNote) ledgerStatusNote.hidden = true;
+        ledgerList.innerHTML = `<li class="ledger-empty-state">${error?.message || '明细加载失败。'}</li>`;
+      } finally {
+        ledgerFetchBusy = false;
+        if (ledgerRefresh) ledgerRefresh.disabled = false;
+      }
+    }
+
+    const openLedgerSheet = (filter = 'all') => {
+      if (!ledgerSheet) return;
+      ledgerFilter = filter;
+      ledgerSheet.querySelectorAll('[data-ledger-filter]').forEach(btn => {
+        btn.setAttribute('aria-selected', String(btn.dataset.ledgerFilter === ledgerFilter));
+      });
+      syncLedgerSummary();
+      ledgerSheet.scrollTop = 0;
+      if (!ledgerSheet.open) ledgerSheet.showModal();
+      void loadLedger();
+      if (!benefits && (connected() || previewSim)) void refreshBenefits(accountVisit);
+    };
+
+    if (ledgerSheet) {
+      control('ledger-sheet-close')?.addEventListener('click', () => ledgerSheet.close());
+      ledgerSheet.querySelectorAll('[data-ledger-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ledgerFilter = btn.dataset.ledgerFilter || 'all';
+          ledgerSheet.querySelectorAll('[data-ledger-filter]').forEach(item => {
+            item.setAttribute('aria-selected', String(item === btn));
+          });
+          renderLedgerList();
+        });
+      });
+    }
+    control('account-open-ledger')?.addEventListener('click', () => openLedgerSheet('all'));
+    control('wallet-open-ledger')?.addEventListener('click', () => openLedgerSheet('all'));
+    if (ledgerRefresh) ledgerRefresh.onclick = () => { void loadLedger(); };
+    const feedbackDialog = control('android-feedback-dialog');
+    const openFeedback = control('account-open-feedback');
+    if (feedbackDialog && openFeedback) {
+      const fbCats = { template:'模板/文案', billing:'会员/积分', bug:'功能故障', other:'其他咨询' };
+      const fbList = control('feedback-history-list');
+      const fbHistory = control('feedback-history');
+      async function loadFeedbackHistory() {
+        if (!fbList) return;
+        let items = [];
+        if (connected() || previewSim) {
+          try {
+            const res = await benefitRequest('/account/feedback', { signal: AbortSignal.timeout(6000) });
+            items = res.items || [];
+          } catch {}
+        }
+        if (!items.length && Array.isArray(state.localFeedback)) items = state.localFeedback;
+        if (!items.length) {
+          fbList.innerHTML = '<li class="hint">暂无提交记录</li>';
+          return;
+        }
+        fbList.replaceChildren(...items.map(item => {
+          const li = document.createElement('li');
+          li.className = 'ledger-row';
+          const left = document.createElement('div');
+          const strong = document.createElement('strong');
+          strong.textContent = `[${fbCats[item.category] || '其他'}] ${item.message}`;
+          const meta = document.createElement('small');
+          meta.className = 'hint';
+          const dt = item.created ? new Date(item.created).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+          meta.textContent = item.adminNote ? `${dt} · 回复：${item.adminNote}` : `${dt} · ${item.status === 'resolved' ? '已处理' : '已登记，待处理'}`;
+          left.append(strong, meta);
+          const right = document.createElement('span');
+          right.className = 'ledger-amount';
+          right.textContent = item.status === 'resolved' ? '已处理' : '待处理';
+          li.append(left, right);
+          return li;
+        }));
+      }
+      if (fbHistory) fbHistory.ontoggle = () => { if (fbHistory.open) void loadFeedbackHistory(); };
+      openFeedback.onclick = () => {
+        if (control('feedback-owner-copy')) control('feedback-owner-copy').value = benefits?.owner || control('benefits-owner')?.value || '未连接服务';
+        if (control('feedback-status')) control('feedback-status').hidden = true;
+        if (fbHistory?.open) void loadFeedbackHistory();
+        feedbackDialog.showModal();
+      };
+      control('feedback-dialog-close').onclick = () => feedbackDialog.close();
+      control('feedback-copy-owner-btn').onclick = async () => {
+        const val = control('feedback-owner-copy')?.value || '';
+        if (!val || val === '未连接服务') return;
+        try { await navigator.clipboard?.writeText(val); } catch {}
+        const st = control('feedback-status');
+        st.textContent = '已复制服务用户编号。';
+        st.hidden = false;
+      };
+      control('feedback-form').onsubmit = async event => {
+        event.preventDefault();
+        const st = control('feedback-status');
+        const msgInput = control('feedback-message');
+        const category = control('feedback-category')?.value || 'other';
+        const messageText = msgInput?.value.trim() || '';
+        if (!messageText) return;
+        st.textContent = '正在提交反馈…';
+        st.hidden = false;
+        try {
+          if (connected() || previewSim) {
+            await benefitRequest('/account/feedback', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ category, message: messageText }),
+              signal: AbortSignal.timeout(8000),
+            });
+          } else {
+            state.localFeedback = [{ category, message: messageText, created: Date.now(), status: 'open' }, ...(state.localFeedback || []).slice(0, 19)];
+            store();
+          }
+          msgInput.value = '';
+          st.textContent = '感谢您的反馈！我们已记录并将尽快核查处理。';
+          if (fbHistory) { fbHistory.open = true; void loadFeedbackHistory(); }
+        } catch (error) {
+          st.textContent = error?.message || '反馈提交失败，请复制用户编号联系运营。';
+        }
+      };
+    }
+    const deleteDialog = control('android-delete-dialog');
+    const openDelete = control('account-open-delete');
+    if (deleteDialog && openDelete) {
+      openDelete.onclick = () => {
+        if (control('delete-account-confirm')) control('delete-account-confirm').checked = false;
+        if (control('delete-account-status')) control('delete-account-status').hidden = true;
+        deleteDialog.showModal();
+      };
+      control('delete-dialog-close').onclick = () => deleteDialog.close();
+      const deleteBtn = control('delete-account-submit');
+      deleteBtn.onclick = async () => {
+        if (deleteBtn.disabled) return;
+        const confirmCheck = control('delete-account-confirm');
+        const st = control('delete-account-status');
+        if (!confirmCheck?.checked) {
+          st.textContent = '请先勾选确认注销条款。';
+          st.hidden = false;
+          return;
+        }
+        deleteBtn.disabled = true;
+        st.textContent = '正在注销并清除数据…';
+        st.hidden = false;
+        try {
+          if (connected() || previewSim) {
+            await benefitRequest('/account/delete', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ confirm: 'DELETE_MY_ACCOUNT' }),
+              signal: AbortSignal.timeout(10000),
+            });
+          }
+          if (native?.setBackend) native.setBackend('');
+          localStorage.clear();
+          for (const dbName of ['stellar-materials', 'stellar-fixed-remix', 'stellar-studio-assets']) {
+            try { indexedDB.deleteDatabase(dbName); } catch {}
+          }
+          deleteDialog.close();
+          location.reload();
+        } catch (error) {
+          deleteBtn.disabled = false;
+          st.textContent = error?.message || '注销请求失败，请稍后重试。';
+        }
+      };
     }
     const tutorialBtn = control('account-open-tutorial');
     if (tutorialBtn) {
@@ -1934,9 +2637,38 @@
     window.setInterval(() => { void syncWallet(); }, 8000);
     resumeWallet();
   }
+  const DIALOG_STACK_ORDER = [
+    'android-image-lightbox',
+    'android-host-edit-dialog',
+    'android-recharge-terms-dialog',
+    'android-ledger-sheet',
+    'android-legal-dialog',
+    'android-feedback-dialog',
+    'android-delete-dialog',
+    'android-profile-dialog',
+    'android-hosts-sheet',
+    'android-store-sheet',
+    'android-wallet-sheet',
+    'android-auth-dialog',
+    'tutorial-dialog',
+    'template-dialog',
+    'screenshot-editor',
+    'quick-preset-dialog',
+  ];
+  function topOpenDialog() {
+    for (const id of DIALOG_STACK_ORDER) {
+      const el = control(id);
+      if (el?.open) return el;
+    }
+    const open = Array.from(document.querySelectorAll('dialog[open]'));
+    return open.length ? open[open.length - 1] : null;
+  }
   function back() {
-    const dialog = document.querySelector('dialog[open]');
-    if (dialog) { dialog.close(); return true; }
+    const dialog = topOpenDialog();
+    if (dialog) {
+      if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+      return true;
+    }
     const button = control('back');
     if (button && !button.hidden && !button.disabled) { button.click(); return true; }
     const job = control('job');
@@ -1968,9 +2700,39 @@
       }
     });
   }
+  async function voicePreview(payload) {
+    const call = async (url, token) => fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    let res;
+    if (connected()) {
+      res = await call(remoteAddress() + '/api/studio/voice-preview', localStorage.getItem(sessionKey));
+    } else if (previewSim) {
+      let token = localStorage.getItem(fixedPreviewSessionKey);
+      if (!token) { await fixedPreviewRequest('/android/capabilities'); token = localStorage.getItem(fixedPreviewSessionKey); }
+      res = await call('/api/studio/voice-preview', token);
+    } else {
+      return { sampleText: '欢迎来到本店，今天主推这道招牌美食！' };
+    }
+    if (res.ok && res.headers.get('content-type')?.includes('audio/')) return { blob: await res.blob() };
+    const data = await res.json().catch(() => ({}));
+    return { sampleText: data.sampleText || '欢迎来到本店，今天主推这道招牌美食！', message: data.message };
+  }
+  function onSaveVideoResult(ok, text) {
+    const note = control('message');
+    if (note && text) {
+      note.textContent = text;
+      note.hidden = false;
+      note.classList.toggle('is-error', !ok);
+      note.classList.toggle('success', Boolean(ok));
+    }
+  }
   window.StellarAndroid = {
-    request, initializeUI, getVideo, connected,
+    request, initializeUI, getVideo, voicePreview, connected,
     get apimartActive() { return Boolean(state.remoteApimart); },
-    previewMode: previewSim, back, setKeyboardVisible, onAlipayReturn,
+    previewMode: previewSim, back, setKeyboardVisible, onAlipayReturn, onSaveVideoResult,
   };
 })();

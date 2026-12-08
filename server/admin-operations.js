@@ -9,10 +9,11 @@ const PAGE_SIZE = 20;
 const UUID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 const REVIEW_REJECTED = '内容未通过审核，请检查图片或脚本后再提交。';
 const ACTION_NAMES = {
-  review: '任务复核', support: '订单售后', reconcile: '对账跟进', 'service.resume': '恢复受理', 'service.pause': '暂停受理',
+  review: '任务复核', support: '订单售后', reconcile: '对账跟进', 'job.fail': '终止任务并退还积分', 'service.resume': '恢复受理', 'service.pause': '暂停受理',
   'delivery.hold': '暂停成片交付', 'delivery.release': '恢复成片交付', 'staff.create': '新增后台账号', 'staff.update': '修改后台账号',
   'provider.update': '更新供应商配置', 'user.ban': '封禁用户', 'user.unban': '解封用户', 'membership.grant': '开通会员',
   'membership.revoke': '撤销会员', 'points.credit': '增加积分', 'points.debit': '扣减积分', 'contact.reveal': '查看用户联系方式',
+  'account.delete': '用户注销账号', 'feedback.resolve': '处理用户反馈',
 };
 const caseActions = { job: 'review', order: 'support', reconciliation: 'reconcile' };
 const fail = (res, status, message) => res.status(status).json({ message });
@@ -26,8 +27,10 @@ function containsPrivateMaterial(text) {
 function sources(db, health) {
   const exists = name => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
   const usage = exists('wallet_usage');
+  const pointsUsage = exists('points_usage');
   const alipay = exists('alipay_orders');
   const credits = exists('alipay_credits');
+  const commerce = exists('commerce_orders');
   const checkoutCreated = db.prepare('PRAGMA table_info(checkout_orders)').all().some(column => column.name === 'created');
   const latestCase = type => {
     const own = `(a.target_type='${type}' AND a.target_id=r.id AND a.action='${caseActions[type]}')`;
@@ -35,9 +38,11 @@ function sources(db, health) {
       type === 'reconciliation' ? " OR (r.kind='payment' AND a.target_type='order' AND a.target_id=r.reference AND a.action='support')" : '';
     return `(SELECT json_extract(a.details,'$.status') FROM admin_audit a WHERE ${own}${related} ORDER BY a.id DESC LIMIT 1)`;
   };
+  const missingBilling = [usage ? 'u.amount_fen IS NULL' : null, pointsUsage ? 'pu.points IS NULL' : null].filter(Boolean).join(' AND ');
   const jobs = `SELECT r.*, COALESCE(NULLIF(r.shop,''),s.name,'') AS storeName,
     ${usage ? 'u.amount_fen' : 'NULL'} AS amountFen,
-    ${usage ? `CASE WHEN u.amount_fen IS NULL THEN 'unmetered' WHEN r.state='READY' THEN 'spent'
+    ${pointsUsage ? 'pu.points' : 'NULL'} AS pointsCost,
+    ${missingBilling ? `CASE WHEN (${missingBilling}) THEN 'unmetered' WHEN r.state='READY' THEN 'spent'
       WHEN r.state='FAILED' THEN 'released' ELSE 'held' END` : "'unmetered'"} AS feeState,
     ${latestCase('job')} AS caseStatus,
     ${exists('admin_video_delivery') ? "CASE WHEN r.kind='video' THEN coalesce((SELECT held FROM admin_video_delivery WHERE job=r.id),0) ELSE 0 END" : '0'} AS deliveryHeld FROM (
@@ -52,19 +57,24 @@ function sources(db, health) {
         CASE kind WHEN 'product' THEN '产品图生成' WHEN 'avatar' THEN '出镜形象生成'
         WHEN 'environment' THEN '环境图生成' ELSE '图片生成' END,NULL,NULL FROM image_requests
     ) r LEFT JOIN stores s ON s.owner=r.owner
-    ${usage ? 'LEFT JOIN wallet_usage u ON u.target_id=r.id AND u.owner=r.owner AND u.kind=r.kind' : ''}`;
+    ${usage ? 'LEFT JOIN wallet_usage u ON u.target_id=r.id AND u.owner=r.owner AND u.kind=r.kind' : ''}
+    ${pointsUsage ? 'LEFT JOIN points_usage pu ON pu.target_id=r.id AND pu.owner=r.owner AND pu.kind=r.kind' : ''}`;
   const orders = `SELECT r.*, COALESCE(s.name,'') AS storeName, ${latestCase('order')} AS caseStatus FROM (
     SELECT o.id,o.owner,'preview' AS kind,
       CASE WHEN j.id IS NOT NULL THEN 'COMPLETED' WHEN o.expires<=unixepoch('subsec')*1000 THEN 'EXPIRED' ELSE 'PENDING' END AS status,
       o.amount AS amountFen,${checkoutCreated ? 'o.created' : 'NULL'} AS created,o.expires,j.id AS jobId,NULL AS credited,NULL AS tradeNo,
-      NULL AS creditOwner,NULL AS creditAmountFen FROM checkout_orders o
+      NULL AS creditOwner,NULL AS creditAmountFen,NULL AS skuTitle,NULL AS pointsGranted,NULL AS payChannel FROM checkout_orders o
       LEFT JOIN jobs j ON j.owner=o.owner AND j.request='checkout-'||o.id
     ${alipay ? `UNION ALL SELECT o.id,o.owner,'alipay',o.status,o.amount_fen,o.created,o.expires,NULL,
-      ${credits ? 'c.credited,c.trade_no,c.owner,c.amount_fen' : 'NULL,NULL,NULL,NULL'} FROM alipay_orders o
+      ${credits ? 'c.credited,c.trade_no,c.owner,c.amount_fen' : 'NULL,NULL,NULL,NULL'},NULL,NULL,NULL FROM alipay_orders o
       ${credits ? 'LEFT JOIN alipay_credits c ON c.order_id=o.id' : ''}` : ''}
+    ${commerce ? `UNION ALL SELECT c.id,c.owner,'commerce_'||c.kind,c.status,c.amount_fen,c.created,c.created+1800000,NULL,
+      c.paid_at,c.sku_id,CASE WHEN c.status='PAID' THEN c.owner ELSE NULL END,
+      CASE WHEN c.status='PAID' THEN c.amount_fen ELSE NULL END,c.title,c.points_granted,c.channel FROM commerce_orders c` : ''}
     ) r LEFT JOIN stores s ON s.owner=r.owner`;
   const owners = ['stores','products','assets','jobs','image_requests','checkout_orders','studio_drafts','studio_settings',
-    'saved_avatars','saved_templates','avatar_profiles',...(alipay ? ['alipay_orders'] : [])]
+    'saved_avatars','saved_templates','avatar_profiles',...(alipay ? ['alipay_orders'] : []),
+    ...(commerce ? ['commerce_orders'] : []),...(pointsUsage ? ['points_usage'] : [])]
     .map(table => 'SELECT owner FROM ' + table).join(' UNION ');
   const inferredShop = `(SELECT shop FROM (SELECT CASE WHEN json_valid(j.input) THEN
     CASE WHEN json_type(j.input,'$.facts.shop')='text' THEN NULLIF(trim(json_extract(j.input,'$.facts.shop')),'') END END AS shop
@@ -77,9 +87,10 @@ function sources(db, health) {
     FROM (${owners}) r LEFT JOIN stores s ON s.owner=r.owner`;
   const reconciliation = health.entries ? `SELECT r.*, ${latestCase('reconciliation')} AS caseStatus FROM (${health.entries}) r`
     : `SELECT NULL AS id,NULL AS reference,NULL AS kind,NULL AS reason,NULL AS owner,NULL AS creditOwner,NULL AS tradeNo,
-       NULL AS observed,NULL AS credited,NULL AS caseStatus WHERE 0`;
+       NULL AS observed,NULL AS credited,NULL AS pointsCost,NULL AS caseStatus WHERE 0`;
   const orderDates = 'SELECT ' + (checkoutCreated ? 'created' : 'NULL AS created') + ' FROM checkout_orders' +
-    (alipay ? ' UNION ALL SELECT created FROM alipay_orders' : '');
+    (alipay ? ' UNION ALL SELECT created FROM alipay_orders' : '') +
+    (commerce ? ' UNION ALL SELECT created FROM commerce_orders' : '');
   return { jobs, orders, orderDates, merchants, credits, reconciliation };
 }
 
@@ -87,7 +98,7 @@ const auditRows = `SELECT id,actor,actor_id AS actorId,role,action,target_type A
   reason,details,created FROM admin_audit`;
 const unpackAudit = row => ({ ...row, actionLabel: ACTION_NAMES[row.action] || row.action, details: JSON.parse(row.details) });
 
-function createAdminOperations({ db, transaction, requireWrite, jobPath, assetsPath }) {
+function createAdminOperations({ db, transaction, requireWrite, requireAdministrator = requireWrite, jobPath, assetsPath }) {
   const router = express.Router();
   const health = createOperationsHealth(db);
   db.exec(`CREATE TABLE IF NOT EXISTS admin_audit (
@@ -136,12 +147,29 @@ function createAdminOperations({ db, transaction, requireWrite, jobPath, assetsP
     return path && statSync(path, { throwIfNoEntry: false })?.isFile() ? path : null;
   }
   const history = db.prepare(`${auditRows} WHERE ${eitherTarget} ORDER BY id DESC LIMIT 100`);
+  const rawJobMeta = db.prepare('SELECT provider_id AS providerId, input FROM jobs WHERE id=?');
   function readDetail(type, id) {
     const item = lookup[type].get(id);
     if (!item) return null;
     if (type === 'job') {
       item.templateName ||= findTemplate(item.templateId)?.name || null;
       item.mediaPath = mediaFor(item) ? '/api/admin/jobs/' + encodeURIComponent(id) + '/media' : null;
+      if (item.kind === 'video') {
+        const meta = rawJobMeta.get(id);
+        item.providerId = meta?.providerId || null;
+        if (meta?.input) {
+          try {
+            const parsed = JSON.parse(meta.input);
+            item.aspectRatio = parsed.aspectRatio || null;
+            const script = parsed.templateCopy || parsed.storyboard ||
+              (Array.isArray(parsed.lines) ? parsed.lines.filter(Boolean).join(' / ') : '');
+            if (script) item.scriptPreview = String(script).slice(0, 400);
+          } catch {}
+        }
+      } else {
+        const imgRow = db.prepare('SELECT provider_task AS providerTask FROM image_requests WHERE id=?').get(id);
+        item.providerId = imgRow?.providerTask || null;
+      }
     }
     if (type === 'order' && item.kind === 'alipay') item.reconciliationReason = byReference.get('payment', id)?.reason ?? null;
     const targets = caseTargets(type,id);
@@ -179,8 +207,8 @@ function createAdminOperations({ db, transaction, requireWrite, jobPath, assetsP
   const lists = {
     jobs: { sql: source.jobs, fields: ['id','owner','storeName','title'], sort: 'created DESC,id DESC', state: 'state',
       statuses: ['ACTIVE','QUEUED','PREPARING','VOICE','AVATAR','RENDER','REVIEW','WORKING','READY','FAILED'] },
-    orders: { sql: source.orders, fields: ['id','owner','creditOwner','storeName','jobId','tradeNo'], sort: 'coalesce(created,expires) DESC,id DESC', state: 'status',
-      statuses: ['PENDING','CREDITED','CLOSED','EXPIRED','COMPLETED'] },
+    orders: { sql: source.orders, fields: ['id','owner','creditOwner','storeName','jobId','tradeNo','skuTitle'], sort: 'coalesce(created,expires) DESC,id DESC', state: 'status',
+      statuses: ['PENDING','CREDITED','PAID','CLOSED','EXPIRED','COMPLETED'] },
     merchants: { sql: source.merchants, fields: ['owner','storeName','address'], sort: 'jobCount DESC,storeName,owner' },
     audit: { sql: auditRows, fields: ['actor','actorId','action','targetId','reason','role'], sort: 'id DESC' },
     reconciliation: { sql: source.reconciliation, fields: ['reference','owner','creditOwner','tradeNo'], sort: 'observed DESC,id DESC' },
@@ -283,8 +311,14 @@ function createAdminOperations({ db, transaction, requireWrite, jobPath, assetsP
         (legacy ? '' : ' AND updated>=? AND updated<?')).get(REVIEW_REJECTED, ...bounds).n,
       videoP95Ms: latency.get(lower, range.end)?.ms ?? null,
     };
+    const hasCommerce = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='commerce_orders'").get());
+    const commerceSummary = hasCommerce ? db.prepare(
+      "SELECT coalesce(sum(amount_fen),0) AS paidFen, coalesce(sum(points_granted),0) AS pointsGranted, count(*) AS paidCount FROM commerce_orders WHERE status='PAID'" +
+      (legacy ? '' : ' AND coalesce(paid_at,created)>=? AND coalesce(paid_at,created)<?'),
+    ).get(...bounds) : null;
     res.json({ ...(legacy ? {} : {period, grain, today:shanghaiDate(now), ...(period==='day' ? {dayDate:shanghaiDate(range.start)} : {})}),
       metrics, health: health.snapshot(legacy ? undefined : range), trend, jobCount: counts.total, orderCount: orders.n,
+      ...(commerceSummary ? { commerceSummary } : {}),
       recentJobs: indexedJobs('', '', 6, 0, legacy ? null : range).items });
   });
 
@@ -342,6 +376,39 @@ function createAdminOperations({ db, transaction, requireWrite, jobPath, assetsP
       return res.json(readDetail(type, id));
     });
   }
+  router.post('/jobs/:id/fail', requireAdministrator, (req, res) => {
+    const { reason, requestId } = req.body || {};
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500 ||
+        typeof requestId !== 'string' || !UUID.test(requestId)) {
+      return fail(res, 400, '请填写 1–500 字的终止与退分原因。');
+    }
+    const id = req.params.id;
+    const note = reason.trim();
+    if (containsPrivateMaterial(note)) return fail(res, 400, '请移除凭据、带参数的链接或内嵌素材后再提交。');
+    const key = requestId.toLowerCase();
+    const outcome = transaction(() => {
+      const prior = previousRequest.get(key);
+      if (prior) {
+        return prior.action === 'job.fail' && prior.target_type === 'job' && prior.target_id === id && prior.reason === note ? 200 : 409;
+      }
+      const item = findJob.get(id);
+      if (!item) return 404;
+      if (['READY', 'FAILED'].includes(item.state)) return 409;
+      const now = Date.now();
+      const errMsg = '管理员已终止该任务，冻结积分已退还。';
+      if (item.kind === 'image') {
+        db.prepare("UPDATE image_requests SET state='FAILED', error=? WHERE id=? AND state NOT IN ('READY','FAILED')").run(errMsg, id);
+      } else {
+        db.prepare("UPDATE jobs SET state='FAILED', error=?, updated=? WHERE id=? AND state NOT IN ('READY','FAILED')").run(errMsg, now, id);
+      }
+      recordAudit(req.admin, 'job.fail', 'job', id, note, { previousState: item.state, kind: item.kind }, key);
+      return 200;
+    });
+    if (outcome === 404) return fail(res, 404, '任务不存在。');
+    if (outcome === 409) return fail(res, 409, '该任务已结束或请求编号冲突，请刷新后核对。');
+    return res.json(readDetail('job', id));
+  });
+
   return { router, recordAudit, health };
 }
 

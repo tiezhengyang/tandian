@@ -10,6 +10,7 @@ const { findTemplate } = require('./templates');
 const { reelPrompt } = require('./apimart');
 const { photoMotionFilter } = require('./template-photo-motion');
 const { inspectTemplateClip } = require('./template-process');
+const { cleanupJobScratch } = require('./cleanup');
 
 const exec = promisify(execFile);
 let ffmpegAvailable = Promise.resolve();
@@ -19,6 +20,26 @@ function ff(args, cwd, logLevel = 'error') {
   // A failed command still releases the slot and rejects for the caller waiting on this result.
   ffmpegAvailable = result.then(() => undefined, () => undefined);
   return result;
+}
+// Keep fast foreground image normalization independent from 180s video renders.
+let imageWorkers = 0;
+const imageQueue = [];
+function ffImage(args, cwd) {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      imageWorkers += 1;
+      exec(config.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args],
+        { cwd, windowsHide: true, timeout: 30000 })
+        .then(resolve, reject)
+        .finally(() => {
+          imageWorkers -= 1;
+          const next = imageQueue.shift();
+          if (next) next();
+        });
+    };
+    if (imageWorkers < 4) run();
+    else imageQueue.push(run);
+  });
 }
 const jobsDir = join(config.dataDir, 'jobs');
 const uploadsDir = join(config.dataDir, 'uploads');
@@ -36,7 +57,7 @@ const videoCodec = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pi
 const font = process.platform === 'win32' ? 'Microsoft YaHei' : 'Noto Sans CJK SC';
 
 async function normalizeImage(source, target, inputOptions = []) {
-  await ff([...inputOptions, '-i', source, '-frames:v', '1', '-map_metadata', '-1', '-vf', "scale=w='min(1600,iw)':h=-2", target], uploadsDir);
+  await ffImage(['-protocol_whitelist', 'file', ...inputOptions, '-i', source, '-frames:v', '1', '-map_metadata', '-1', '-vf', "scale=w='min(1600,iw)':h=-2", target], uploadsDir);
 }
 
 async function synthesizeLocalVoice(line, wav, cwd, language, profile) {
@@ -121,20 +142,36 @@ function stamp(seconds) {
     ':' + pad(Math.floor(cs / 100) % 60) + '.' + pad(cs % 100);
 }
 
-function caption(text) {
+function caption(text, ratio = '9:16') {
   const plain = text.replace(/[{}\\\r\n]/g, ' ');
-  if (!/[\u3000-\u9fff\uac00-\ud7af]/u.test(plain)) return (plain.match(/.{1,27}(?=\s|$)|\S{1,27}/gu) || []).map(line => line.trim()).join('\\N');
-  return (plain.match(/.{1,14}/gu) || []).join('\\N');
+  const wide = ratio === '16:9';
+  if (!/[\u3000-\u9fff\uac00-\ud7af]/u.test(plain)) {
+    const enMax = wide ? 46 : 27;
+    const enRe = new RegExp(`.{1,${enMax}}(?=\\s|$)|\\S{1,${enMax}}`, 'gu');
+    return (plain.match(enRe) || []).map(line => line.trim()).join('\\N');
+  }
+  const zhMax = wide ? 24 : 14;
+  return (plain.match(new RegExp(`.{1,${zhMax}}`, 'gu')) || []).join('\\N');
 }
 
 function captionsHeader(ratio) {
-  return ratio === '16:9' ? assHeader.replace('PlayResX: 720', 'PlayResX: 1280').replace('PlayResY: 1280', 'PlayResY: 720') : assHeader;
+  if (ratio !== '16:9') return assHeader;
+  return assHeader
+    .replace('PlayResX: 720', 'PlayResX: 1280')
+    .replace('PlayResY: 1280', 'PlayResY: 720')
+    .replace(`Style: Subtitle,${font},43,`, `Style: Subtitle,${font},34,`)
+    .replace(',65,90,150,1', ',72,72,64,1')
+    .replace(`Style: Mark,${font},54,`, `Style: Mark,${font},32,`)
+    .replace(',52,52,92,1', ',48,48,40,1')
+    .replace(`Style: Topic,${font},36,`, `Style: Topic,${font},28,`)
+    .replace(',52,52,175,1', ',48,48,96,1');
 }
 
 async function segment(sources, isVideo, track, index, cwd, template, aspectRatio) {
   const minimum = template ? template.minimum[index] : index === 0 ? 3 : 2.4;
   const filter = videoFilter(aspectRatio, template?.color);
-  const frameCount = Math.ceil(Math.max(track.duration + 0.45, minimum) * 30);
+  const trackDuration = track?.duration ?? 0;
+  const frameCount = Math.ceil(Math.max(trackDuration + 0.45, minimum) * 30);
   const duration = frameCount / 30;
   const output = 'clip-' + index + '.mp4';
   const sourceArgs = sources.flatMap(source =>
@@ -151,15 +188,28 @@ async function segment(sources, isVideo, track, index, cwd, template, aspectRati
     filters.push(sources.map((_, position) => '[v' + position + ']').join('') +
       'concat=n=' + sources.length + ':v=1:a=0[out]');
   }
-  await ff([
-    ...sourceArgs, '-i', track.wav, '-filter_complex_threads', '1', '-filter_complex', filters.join(';'),
+  const audioArgs = track?.wav
+    ? ['-i', track.wav]
+    : ['-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=48000:cl=mono'];
+  await ff(['-protocol_whitelist', 'file',
+    ...sourceArgs, ...audioArgs, '-filter_complex_threads', '1', '-filter_complex', filters.join(';'),
     '-map', video, '-map', sources.length + ':a:0', '-map_metadata', '-1', '-t', duration.toFixed(3),
     '-af', 'apad', '-ar', '48000', '-ac', '1', '-c:a', 'aac', ...videoCodec, output,
   ], cwd);
   return { output, duration };
 }
 
+function assertJobActive(id) {
+  const row = db.prepare("SELECT state, deleted_at FROM jobs WHERE id=?").get(id);
+  if (!row || row.deleted_at !== null || ['READY', 'FAILED'].includes(row.state)) {
+    const err = new Error('任务已被终止或删除。');
+    err.cancelled = true;
+    throw err;
+  }
+}
+
 async function render(job) {
+  assertJobActive(job.id);
   const data = JSON.parse(job.input);
   const template = findTemplate(data.templateId);
   const profile = providers.voices.find(item => item.id === data.voice) || providers.voices[0];
@@ -210,7 +260,7 @@ async function render(job) {
   let start = 0;
   const clips = [];
   const subtitles = ['Dialogue: 1,0:00:00.00,0:00:03.00,Mark,,0,0,0,,AI 生成'];
-  if (data.topic) subtitles.push('Dialogue: 1,0:00:00.00,0:00:03.00,Topic,,0,0,0,,' + caption(data.topic));
+  if (data.topic) subtitles.push('Dialogue: 1,0:00:00.00,0:00:03.00,Topic,,0,0,0,,' + caption(data.topic, data.aspectRatio));
   if (data.avatar && !avatar && data.lines[0]) {
     subtitles.push('Dialogue: 1,0:00:03.00,' + stamp(Math.max(3.1, tracks[0].duration + 0.45)) +
       ',Mark,,0,0,0,,AI 形象预览');
@@ -218,7 +268,7 @@ async function render(job) {
   for (const index of template?.order || [0, 1, 2]) {
     const clip = await segment(sources[index], Boolean(avatar && index === 0), tracks[index], index, cwd, template, data.aspectRatio);
     if (data.lines[index]) subtitles.push('Dialogue: 0,' + stamp(start) + ',' + stamp(start + clip.duration) +
-      ',Subtitle,,0,0,0,,' + caption(data.lines[index]));
+      ',Subtitle,,0,0,0,,' + caption(data.lines[index], data.aspectRatio));
     if (index === 2 && data.generatedProduct) {
       subtitles.push('Dialogue: 1,' + stamp(start) + ',' + stamp(start + clip.duration) +
         ',Mark,,0,0,0,,AI 商品示意');
@@ -319,7 +369,9 @@ async function renderFixedTemplate(job, data, cwd) {
 }
 
 async function renderTemplatePreview(job, data, cwd, profile) {
-  if (config.mode !== 'preview') throw new Error('本地试剪仅用于预览服务。');
+  if (config.mode !== 'preview' && !(data.provider === 'template-preview' && !config.apimart)) {
+    throw new Error('本地试剪仅用于预览服务。');
+  }
   const { duration, shots, order } = data.templateGeneration;
   const scene = assetsPath(data.environment[0]), product = assetsPath(data.productPhotos[0]);
   const sources = { presenter: data.avatar?.preset ? require('./catalog').presetPath(data.avatar.preset) : data.avatar?.asset && assetsPath(data.avatar.asset),
@@ -338,9 +390,12 @@ async function renderTemplatePreview(job, data, cwd, profile) {
     const motion = i === inset ? 'hold' : (i % 2 === 1 ? 'pull-out' : 'push-in');
     return `${composite},${photoMotionFilter(motion, frames)},setpts=PTS-STARTPTS[v${i}]`;
   });
-  filters.push(shots.map((_, i) => `[v${i}]`).join('') + `concat=n=${shots.length}:v=1:a=0,ass=preview-label.ass[out]`);
-  await writeFile(join(cwd, 'preview-label.ass'), captionsHeader(data.aspectRatio) +
-    `Dialogue: 1,0:00:00.00,${stamp(duration)},Mark,,0,0,0,,本地试剪\n`);
+  const isPreview = config.mode === 'preview';
+  filters.push(shots.map((_, i) => `[v${i}]`).join('') + `concat=n=${shots.length}:v=1:a=0${isPreview ? ',ass=preview-label.ass' : ''}[out]`);
+  if (isPreview) {
+    await writeFile(join(cwd, 'preview-label.ass'), captionsHeader(data.aspectRatio) +
+      `Dialogue: 1,0:00:00.00,${stamp(duration)},Mark,,0,0,0,,本地试剪\n`);
+  }
   const tempo = Math.min(2.0, Math.max(1, track.duration / Math.max(1, duration - 0.15)));
   await ff([...inputs, '-i', track.wav,
     '-filter_complex_threads', '1', '-filter_complex', filters.join(';'), '-map', '[out]', '-map', `${shots.length + (inset >= 0 ? 1 : 0)}:a:0`,
@@ -399,7 +454,7 @@ async function renderApimart(job, data, cwd) {
     const refSources = [...(portrait ? [portrait] : []), assetsPath(data.environment[0]), assetsPath(data.productPhotos[0])];
     for (const source of refSources) {
       // Preserve real portrait/landscape aspect ratios cleanly inside 768px without injecting gray letterbox bars.
-      await ff(['-i', source, '-frames:v', '1', '-map_metadata', '-1', '-vf',
+      await ffImage(['-i', source, '-frames:v', '1', '-map_metadata', '-1', '-vf',
         'scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2',
         '-q:v', '3', 'apimart-reference.jpg'], cwd);
       urls.push(await api.upload(join(cwd, 'apimart-reference.jpg')));
@@ -462,18 +517,38 @@ async function finishOutput(job, data, cwd) {
       '-c:a', 'libopus', 'preview.webm',
     ], cwd);
   }
+  assertJobActive(job.id);
   setState(job.id, 'REVIEW');
   await providers.moderate('video', { url: assetUrl(job.id, 'output.mp4', 'review'), text: (data.lines || []).join('\n') });
+  assertJobActive(job.id);
   setState(job.id, 'READY');
+  await cleanupJobScratch(cwd, { keepOutputs: true }).catch(() => {});
 }
+
+const APIMART_MAX_WAIT_MS = 45 * 60 * 1000;
+const APIMART_MAX_REQUEUES = 3;
+const apimartRequeues = new Map();
+const apimartPendingSince = new Map();
 
 function resume() {
   // Only jobs with a confirmed provider ID can be polled safely after a restart.
-  transaction(() => db.exec(`
-    UPDATE jobs SET state='FAILED', error='云端提交结果未知，请先核对供应商任务和账单。'
-      WHERE state NOT IN ('READY','FAILED') AND provider_id='submitting';
-    UPDATE jobs SET state='QUEUED' WHERE state NOT IN ('READY','FAILED','QUEUED');
-  `));
+  transaction(() => {
+    db.exec(`
+      UPDATE jobs SET state='FAILED', error='云端提交结果未知，请先核对供应商任务和账单。'
+        WHERE state NOT IN ('READY','FAILED') AND provider_id='submitting';
+      UPDATE jobs SET state='QUEUED' WHERE state NOT IN ('READY','FAILED','QUEUED');
+    `);
+    const updateInput = db.prepare('UPDATE jobs SET input=? WHERE id=?');
+    for (const row of db.prepare("SELECT id, input FROM jobs WHERE state='QUEUED' AND input LIKE '%\"templateDraft\":\"writing\"%'").all()) {
+      try {
+        const parsed = JSON.parse(row.input);
+        if (parsed.templateDraft === 'writing') {
+          parsed.templateDraft = 'pending';
+          updateInput.run(JSON.stringify(parsed), row.id);
+        }
+      } catch {}
+    }
+  });
 }
 
 const claimNextJob = db.prepare(`UPDATE jobs SET state='PREPARING', updated=?
@@ -486,21 +561,43 @@ async function runWorker(firstJob) {
     for (let job = firstJob; job; job = claimNextJob.get(Date.now())) {
       try {
         await render(job);
+        apimartRequeues.delete(job.id);
+        apimartPendingSince.delete(job.id);
       } catch (error) {
         if (error.code === 'APIMART_TASK_PENDING' && job.provider_id?.startsWith('apimart:')) {
-          // Release this worker. A service restart also requeues this nonterminal task via resume().
-          setTimeout(() => {
-            const retry = db.prepare("UPDATE jobs SET state='QUEUED' WHERE id=? AND provider_id=? AND state='AVATAR'")
-              .run(job.id, job.provider_id);
-            if (retry.changes) return drain().catch(err => console.error('Queue:', err.name));
-          }, 60000).unref();
+          const count = (apimartRequeues.get(job.id) || 0) + 1;
+          const startedAt = apimartPendingSince.get(job.id) ?? Date.now();
+          apimartPendingSince.set(job.id, startedAt);
+          const elapsed = Date.now() - startedAt;
+          if (count <= APIMART_MAX_REQUEUES && elapsed < APIMART_MAX_WAIT_MS) {
+            apimartRequeues.set(job.id, count);
+            // Release this worker up to a bounded TTL so transient upstream stalls do not hang user points forever.
+            setTimeout(() => {
+              const retry = db.prepare("UPDATE jobs SET state='QUEUED' WHERE id=? AND provider_id=? AND state='AVATAR'")
+                .run(job.id, job.provider_id);
+              if (retry.changes) return drain().catch(err => console.error('Queue:', err.name));
+            }, 60000).unref();
+            continue;
+          }
+          apimartRequeues.delete(job.id);
+          apimartPendingSince.delete(job.id);
+          setState(job.id, 'FAILED', '云端出片超时，系统已自动释放本次冻结积分，请稍后重试。');
+          await cleanupJobScratch(jobPath(job.id), { keepOutputs: false })
+            .catch(cleanupError => console.error('Render cleanup failed', job.id, cleanupError.code || cleanupError.name));
+          continue;
+        }
+        apimartRequeues.delete(job.id);
+        apimartPendingSince.delete(job.id);
+        if (error?.cancelled) {
+          await cleanupJobScratch(jobPath(job.id), { keepOutputs: false }).catch(() => {});
           continue;
         }
         const message = typeof error?.message === 'string' && !error.code && !error.killed && error.message.length <= 160
           ? error.message : '合成或服务请求失败，请检查素材和服务配置后重试。';
         console.error('Render failed', job.id, error?.code || error?.name);
         setState(job.id, 'FAILED', message);
-        await rm(join(jobPath(job.id), 'output.partial.mp4'), { force: true })
+        const keepRejectedOutput = message === '内容未通过审核，请检查图片或脚本后再提交。';
+        await cleanupJobScratch(jobPath(job.id), { keepOutputs: keepRejectedOutput })
           .catch(cleanupError => console.error('Render cleanup failed', job.id, cleanupError.code || cleanupError.name));
       }
     }
@@ -520,4 +617,4 @@ async function drain() {
   await Promise.all(workers);
 }
 
-module.exports = { normalizeImage, assetsPath, uploadsDir, jobPath, resume, drain };
+module.exports = { normalizeImage, assetsPath, uploadsDir, jobsDir, jobPath, resume, drain };

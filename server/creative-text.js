@@ -37,6 +37,11 @@ const SHOT_META = [
     frame: '产品画面：聚焦产品主体特写，突出质感与细节，收尾干净利落',
     transition: '',
   },
+  {
+    title: '收尾镜头',
+    frame: '收尾画面：定格招牌亮点与到店指引，画面节奏干脆收束',
+    transition: '',
+  },
 ];
 
 function slotFrameDirection(slot, template, noAvatar = false) {
@@ -75,14 +80,18 @@ function storyboardText(idea, lines, order = [0, 1, 2], options = {}) {
   const noAvatar = options?.avatarMode === 'none';
   const visualCue = clean(options?.visualCue);
   const shotDirections = Array.isArray(options?.shotDirections) ? options.shotDirections.map(clean).filter(Boolean) : [];
-  const shots = order.map((slot, index) => {
+  const shotOrder = order.slice();
+  while (shotOrder.length < shotDirections.length) {
+    shotOrder.push(3);
+  }
+  const shots = shotOrder.map((slot, index) => {
     const safeSlot = Number.isInteger(slot) && SHOT_META[slot] ? slot : 0;
     const meta = SHOT_META[safeSlot];
-    const line = clean(lines?.[safeSlot]).replace(/[「」]/g, '“');
+    const line = safeSlot < 3 ? clean(lines?.[safeSlot]).replace(/[「」]/g, '“') : '';
     const spoken = line ? `口播「${line}」` : '口播（本镜头无台词，以画面为主）';
     const adapted = shotDirections[index] ? `执行画面：${shotDirections[index]}` : '';
     const parts = [`${index + 1}. ${meta.title}`, slotFrameDirection(safeSlot, template, noAvatar), ...(adapted ? [adapted] : []), spoken];
-    const next = SHOT_META[order[index + 1]];
+    const next = SHOT_META[shotOrder[index + 1]];
     if (next) parts.push(`衔接：切入${next.title}。`);
     return parts.join('\n');
   });

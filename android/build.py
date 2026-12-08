@@ -135,7 +135,7 @@ def android_layout(page):
     assert template_dialog_old in page, 'expected template dialog block in source HTML'
     page = page.replace(template_dialog_old, template_dialog_new, 1)
     page = page.replace('<div class="template-grid" id="template-list"></div>',
-                        '<div class="template-tools"><button id="resume-draft" class="secondary" type="button" hidden>继续上次制作</button>' + search_button + fav_filter_btn + '</div>\n'
+                        '<div class="template-tools">' + search_button + fav_filter_btn + '</div>\n'
                         '        <form id="template-search" class="template-search" role="search" aria-label="搜索模板" hidden>'
                         '<input id="template-search-input" type="search" placeholder="搜索模板名、菜品或风格" '
                         'aria-label="搜索模板名或分类" enterkeyhint="search" autocomplete="off" maxlength="80">'
@@ -231,7 +231,8 @@ def android_layout(page):
         '<label id="quick-prod-choice" class="quick-field" hidden><span>本条视频使用的产品照</span><select id="quick-prod-photo"></select></label>'
         '<div class="quick-photo-actions">'
         '<button type="button" id="quick-prod-album" class="quick-upload-btn">从相册添加</button>'
-        '<button type="button" id="quick-prod-camera" class="quick-upload-btn">相机拍摄</button></div></div>'
+        '<button type="button" id="quick-prod-camera" class="quick-upload-btn">相机拍摄</button>'
+        '<button type="button" id="quick-prod-ai" class="quick-upload-btn">AI 生成产品图</button></div></div>'
         '</div></div>'
         '</div>'
 
@@ -257,6 +258,11 @@ def android_layout(page):
         '<button type="button" data-quick-ratio="9:16" aria-pressed="true">竖屏 9:16</button>'
         '<button type="button" data-quick-ratio="16:9" aria-pressed="false">横屏 16:9</button></div>'
         '<button type="button" id="quick-price-pill" class="quick-price-pill" hidden></button></div>'
+        '<div class="quick-voice-row" aria-label="配音设置">'
+        '<select id="quick-voice" class="quick-voice-select" aria-label="配音音色"></select>'
+        '<select id="quick-accent" class="quick-voice-select" aria-label="方言口音"></select>'
+        '<button type="button" id="quick-voice-preview" class="quick-voice-preview-btn">试听</button>'
+        '</div>'
         '<div id="quick-script-box" class="quick-script-box">'
         '<div class="quick-script-head"><strong>口播文案</strong>'
         '<button type="button" id="quick-rewrite-script" class="quick-ai-copy-btn">AI 一键生成</button></div>'
@@ -362,9 +368,9 @@ def android_layout(page):
                          '<div class="split checkout-price"><span id="checkout-label">生成费用</span><output id="checkout-price" aria-live="polite">待开通</output></div>\n'
                          '          <p id="make-service-note" class="hint">设备开通出片服务后可提交生成。</p>\n'
                          '          <button type="button" id="make-login-prompt" class="secondary make-login-prompt" hidden>去登录 / 开通服务</button>\n'
-                         '          <div id="make-billing" class="make-billing" aria-label="钱包" aria-live="polite" hidden>\n'
-                        '            <div class="make-billing-row"><span>可用余额</span><output id="make-balance">暂不可查</output></div>\n'
-                        '            <div class="make-billing-row"><span>生成中预占</span><output id="make-held">¥0.00</output></div>\n'
+                         '          <div id="make-billing" class="make-billing" aria-label="积分账户" aria-live="polite" hidden>\n'
+                        '            <div class="make-billing-row"><span>可用积分</span><output id="make-balance">暂不可查</output></div>\n'
+                        '            <div class="make-billing-row"><span>生成中预占</span><output id="make-held">0 积分</output></div>\n'
                          '          </div>')
     page = page.replace('>一键生成视频</button>', '>提交生成</button>', 1)
     return page

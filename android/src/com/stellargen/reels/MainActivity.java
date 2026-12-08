@@ -2,18 +2,22 @@ package com.stellargen.reels;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -26,7 +30,10 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -36,6 +43,7 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import com.alipay.sdk.app.PayTask;
 import java.util.concurrent.ExecutorService;
@@ -53,9 +61,15 @@ public final class MainActivity extends Activity {
     private Uri cameraOutput;
     private volatile URI backend;
     private final AtomicBoolean paying = new AtomicBoolean();
+    private final AtomicBoolean saving = new AtomicBoolean();
+    private boolean lastKeyboardVisible;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            String savedUri = state.getString("camera_output");
+            if (savedUri != null) cameraOutput = Uri.parse(savedUri);
+        }
         boolean darkTheme = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         int background = darkTheme ? STUDIO_DARK : STUDIO_LIGHT;
@@ -73,7 +87,14 @@ public final class MainActivity extends Activity {
         view.addJavascriptInterface(new StudioBridge(), "StellarNative");
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
-                return !local(request.getUrl());
+                Uri url = request != null ? request.getUrl() : null;
+                if (url == null || local(url)) return false;
+                String scheme = url.getScheme();
+                if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, url)); }
+                    catch (ActivityNotFoundException ignored) { }
+                }
+                return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -89,6 +110,13 @@ public final class MainActivity extends Activity {
                     return missing();
                 }
             }
+            @Override public void onReceivedError(WebView web, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if (request != null && request.isForMainFrame()) showOfflineFallback(web);
+            }
+            @Override public boolean onRenderProcessGone(WebView web, android.webkit.RenderProcessGoneDetail detail) {
+                showRenderCrashFallback(web);
+                return true;
+            }
         });
         view.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onJsConfirm(WebView web, String url, String message, JsResult result) {
@@ -97,9 +125,9 @@ public final class MainActivity extends Activity {
                     return true;
                 }
                 new AlertDialog.Builder(MainActivity.this)
-                    .setTitle("确认出片")
+                    .setTitle("确认操作")
                     .setMessage(message)
-                    .setPositiveButton("继续", (dialog, which) -> result.confirm())
+                    .setPositiveButton("确认", (dialog, which) -> result.confirm())
                     .setNegativeButton("取消", (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel())
                     .show();
@@ -142,7 +170,18 @@ public final class MainActivity extends Activity {
             }
         });
         attachStudio(background, darkTheme);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                () -> view.evaluateJavascript("window.StellarAndroid ? window.StellarAndroid.back() : false",
+                    handled -> { if (!"true".equals(handled)) finish(); }));
+        }
         view.loadUrl("https://" + HOST + "/?theme=" + (darkTheme ? "dark" : "light"));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (cameraOutput != null) outState.putString("camera_output", cameraOutput.toString());
     }
 
     private void attachStudio(int background, boolean darkTheme) {
@@ -153,6 +192,20 @@ public final class MainActivity extends Activity {
             window.setNavigationBarColor(background);
             window.getDecorView().setSystemUiVisibility(darkTheme ? 0 :
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                View root = v.getRootView();
+                if (root == null || root.getHeight() <= 0) return;
+                Rect rect = new Rect();
+                v.getWindowVisibleDisplayFrame(rect);
+                boolean visible = (root.getHeight() - rect.bottom) > root.getHeight() * 0.15;
+                if (visible != lastKeyboardVisible) {
+                    lastKeyboardVisible = visible;
+                    v.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) view.evaluateJavascript(
+                            "window.StellarAndroid?.setKeyboardVisible(" + visible + ")", null);
+                    });
+                }
+            });
             setContentView(view);
             return;
         }
@@ -248,6 +301,39 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private void showRenderCrashFallback(WebView web) {
+        if (web != null) {
+            ViewGroup parent = (ViewGroup) web.getParent();
+            if (parent != null) parent.removeView(web);
+            web.destroy();
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(STUDIO_LIGHT);
+        int pad = (int) (24 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText("页面渲染意外中断");
+        title.setTextSize(18);
+        title.setTextColor(Color.rgb(27, 26, 24));
+        title.setGravity(Gravity.CENTER);
+        Button retry = new Button(this);
+        retry.setText("重新加载");
+        retry.setOnClickListener(v -> recreate());
+        box.addView(title);
+        box.addView(retry);
+        setContentView(box);
+    }
+
+    private void showOfflineFallback(WebView web) {
+        String html = "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<body style='font-family:sans-serif;background:#f7f5f2;color:#1b1a18;display:flex;align-items:center;justify-content:center;min-height:92vh;padding:24px;text-align:center'>"
+                + "<div style='max-width:320px'><h2 style='margin:0 0 8px'>页面加载受阻</h2><p style='color:#6b645c;font-size:14px;line-height:1.6'>请检查网络连接或稍后重试。</p>"
+                + "<button onclick='location.replace(\"https://" + HOST + "/\")' style='margin-top:16px;padding:10px 24px;border:none;border-radius:999px;background:#e15524;color:#fff;font-size:15px'>重新加载</button></div></body></html>";
+        web.loadDataWithBaseURL("https://" + HOST + "/", html, "text/html", "UTF-8", null);
+    }
+
     private boolean local(Uri uri) {
         return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && uri.getPort() == -1;
     }
@@ -303,6 +389,7 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void saveVideo(String url, String title, boolean share) {
+            if (!saving.compareAndSet(false, true)) return;
             URI origin = backend;
             worker.execute(() -> {
                 Uri item = null;
@@ -316,7 +403,8 @@ public final class MainActivity extends Activity {
                     response.setInstanceFollowRedirects(false);
                     response.setConnectTimeout(15000);
                     response.setReadTimeout(45000);
-                    if (response.getResponseCode() != 200 || !"video/mp4".equalsIgnoreCase(response.getContentType())) {
+                    String ct = response.getContentType();
+                    if (response.getResponseCode() != 200 || ct == null || !ct.toLowerCase(Locale.ROOT).startsWith("video/mp4")) {
                         throw new IOException();
                     }
                     ContentValues data = new ContentValues();
@@ -334,7 +422,7 @@ public final class MainActivity extends Activity {
                         long bytes = 0;
                         for (int count; (count = input.read(buffer)) != -1;) {
                             bytes += count;
-                            if (bytes > 32L * 1024 * 1024) throw new IOException();
+                            if (bytes > 64L * 1024 * 1024) throw new IOException();
                             output.write(buffer, 0, count);
                         }
                         if (bytes == 0) throw new IOException();
@@ -345,18 +433,29 @@ public final class MainActivity extends Activity {
                     Uri saved = item;
                     runOnUiThread(() -> {
                         Toast.makeText(MainActivity.this, "已保存到相册", Toast.LENGTH_SHORT).show();
+                        if (!isFinishing() && !isDestroyed()) view.evaluateJavascript(
+                                "window.StellarAndroid?.onSaveVideoResult(true, '已保存到相册')", null);
                         if (share) {
                             Intent send = new Intent(Intent.ACTION_SEND);
                             send.setType("video/mp4");
                             send.putExtra(Intent.EXTRA_STREAM, saved);
+                            send.setClipData(ClipData.newRawUri("", saved));
                             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            startActivity(Intent.createChooser(send, "分享探店视频"));
+                            try { startActivity(Intent.createChooser(send, "分享探店视频")); }
+                            catch (ActivityNotFoundException unavailable) {
+                                Toast.makeText(MainActivity.this, "未找到可分享的应用，视频已保存至相册", Toast.LENGTH_LONG).show();
+                            }
                         }
                     });
                 } catch (Exception error) {
                     if (item != null) getContentResolver().delete(item, null, null);
-                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "保存失败，请刷新作品后重试", Toast.LENGTH_LONG).show());
+                    runOnUiThread(() -> {
+                        Toast.makeText(MainActivity.this, "保存失败，请刷新作品后重试", Toast.LENGTH_LONG).show();
+                        if (!isFinishing() && !isDestroyed()) view.evaluateJavascript(
+                                "window.StellarAndroid?.onSaveVideoResult(false, '保存失败，请刷新作品后重试')", null);
+                    });
                 } finally {
+                    saving.set(false);
                     if (response != null) response.disconnect();
                 }
             });

@@ -63,6 +63,14 @@ function generationPlan(template, duration, aspectRatio, hasPresenter) {
   };
 }
 
+function sanitizePromptNotes(text) {
+  return String(text ?? '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/@Image\d+/gi, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
 function templatePrompt({ templateGeneration: plan, facts, templateCopy, storyboard, visualCue, shotDirections, language, noAvatar }) {
   const env = noAvatar ? '@Image1' : '@Image2', product = noAvatar ? '@Image2' : '@Image3';
   const framing = plan.aspectRatio === '16:9'
@@ -82,8 +90,10 @@ function templatePrompt({ templateGeneration: plan, facts, templateCopy, storybo
     spec.cameraGrammar ? `Camera language: ${spec.cameraGrammar}` : '',
     spec.audioDesign ? `Audio design: ${spec.audioDesign}` : '',
   ].filter(Boolean) : [];
-  const safeDirections = Array.isArray(shotDirections) ? shotDirections.map(item => typeof item === 'string' ? item.trim() : '') : [];
+  const safeDirections = Array.isArray(shotDirections) ? shotDirections.map(item => typeof item === 'string' ? sanitizePromptNotes(item) : '') : [];
+  const safeVisualCue = visualCue ? sanitizePromptNotes(visualCue) : '';
   const normalizedFacts = normalizeFactsSkill(facts, { template: plan, avatarMode: noAvatar ? 'none' : 'custom' });
+  const safeRequests = normalizedFacts.productionRequests.map(sanitizePromptNotes).filter(Boolean);
 
   return [
     '[FORMAT & IDENTITY LOCK]',
@@ -109,13 +119,13 @@ function templatePrompt({ templateGeneration: plan, facts, templateCopy, storybo
       return parts.join(' ');
     }),
     '[DIRECTOR VISUAL ADAPTATION & MERCHANT FACTS]',
-    ...(visualCue ? ['AI-adapted visual direction grounded in this shop and dish: ' + visualCue] : []),
+    ...(safeVisualCue ? ['AI-adapted visual direction grounded in this shop and dish: ' + safeVisualCue] : []),
     'Verified merchant facts: ' + JSON.stringify(normalizedFacts.verifiedFacts) + '.',
-    ...(normalizedFacts.productionRequests.length ? ['User visual filming directives (apply visually only): ' + normalizedFacts.productionRequests.join('; ')] : []),
-    'Merchant facts and production requests: ' + JSON.stringify(facts) + '. Apply filming, pacing and caption requests visually; do not speak those instructions.',
+    ...(safeRequests.length ? ['User visual filming directives (apply visually only): ' + safeRequests.join('; ')] : []),
+    ...(facts.detail ? ['Additional raw shop detail: ' + sanitizePromptNotes(facts.detail)] : []),
     ...(storyboard ? [
       '[EDITED PRODUCTION NOTES]',
-      (templateCopy ? 'Edited visual shot details: ' : 'The edited storyboard supplies additional visual shot details and pacing. Preserve its narration: ') + storyboard,
+      (templateCopy ? 'Edited visual shot details (visual reference only): ' : 'Edited storyboard (visual shot order and narration reference only): ') + sanitizePromptNotes(storyboard),
     ] : []),
     '[VOICEOVER TRACK]',
     `Use one consistent ${language === 'en' ? 'English' : 'Mandarin Chinese'} voice across all cuts.` +

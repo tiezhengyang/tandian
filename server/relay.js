@@ -185,7 +185,7 @@ function createApimartCreative(env, transport = fetch, pause = delay) {
     });
     const content = result.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) throw new Error('DeepSeek 未返回文案。');
-    return content.trim();
+    return content.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   }
   async function submitImage(kind, prompt, reference) {
     const reply = await api('/images/generations', {

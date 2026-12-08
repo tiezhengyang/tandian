@@ -93,6 +93,9 @@ if (mode === 'preview' && !existsSync(secretPath)) {
 
 module.exports = {
   mode, live, android, relay, dashscope, dataDir, bind, port, userLimit, studioLimit, videoJobConcurrency,
+  sandboxCommerce: mode === 'preview' || env.ALLOW_SANDBOX_COMMERCE === '1',
+  devSms: mode === 'preview' || env.ALLOW_DEV_SMS === '1',
+  localSimulatorOrigin: null,
   buildProviderRuntime, defaultRuntime,
   useProviderSettings(read) { currentProviders = read; },
   get providerRuntime() { return currentProviders().runtime; },

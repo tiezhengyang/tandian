@@ -24,6 +24,7 @@ const voices = [
   { id: 'soft', name: '温柔舒缓', rate: -2, pitch: -6, cloudRate: -12, speaker: env.VOLC_SPEAKER_SOFT },
 ];
 const cloudVoice = Boolean(env.VOLC_TTS_KEY && env.VOLC_SPEAKER);
+const speechReady = Boolean(relay.speechModel || cloudVoice);
 const accents = [
   { id: 'standard', name: '标准发音', available: true },
   ...[['yue', '粤语'], ['sichuan', '四川话'], ['dongbei', '东北话']].map(([id, name]) => ({
@@ -47,7 +48,16 @@ async function request(url, options, ms = 20000) {
 }
 
 async function moderate(kind, content) {
-  if (!live) return;
+  if (!live) {
+    if (!env.MODERATION_URL || !env.MODERATION_TOKEN) return;
+    const response = await request(env.MODERATION_URL, {
+      method: 'POST',
+      headers: bearer(env.MODERATION_TOKEN),
+      body: JSON.stringify({ kind, ...content }),
+    }, 60000);
+    if ((await response.json()).decision !== 'allow') throw new Error(rejected);
+    return;
+  }
   if (kind !== 'video') {
     const app_id = env.DOUYIN_APP_ID;
     const payload = kind === 'text'
@@ -204,7 +214,8 @@ async function creativeText(runtime, messages) {
     method: 'POST', headers: bearer(runtime.dashKey),
     body: JSON.stringify({ model: env.SCRIPT_MODEL || 'qwen-plus', response_format: { type: 'json_object' }, messages }),
   });
-  return (await response.json()).choices?.[0]?.message?.content;
+  const raw = (await response.json()).choices?.[0]?.message?.content;
+  return typeof raw === 'string' ? raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim() : raw;
 }
 
 async function draft(facts, { language = 'zh', idea = '', productionTemplate, avatarMode = 'custom', variant = 0 } = {}) {
@@ -311,8 +322,10 @@ async function image(kind, prompt, reference, onTaskAccepted) {
   await moderate('text', { text: prompt });
   const portrait = kind === 'avatar';
   const description = portrait
-    ? '生成一位虚构成年门店讲解员，正面半身，单人，嘴自然闭合，面部无遮挡。不得模仿真人或公众人物。用户描述：' + prompt
-    : '制作菜品或商品的示意图。若提供参考图，保持商品外观、份量和配料，按描述调整背景、光线和摆放。不要添加文字。用户描述：' + prompt;
+    ? `请按用户描述生成单个虚构出镜形象，主体清晰、面部无遮挡、适合短视频出镜（不得模仿真人或公众人物）：${prompt}`
+    : (reference
+      ? `保持参考图商品主体与外观，按用户描述生成画面（不添加无关文字）：${prompt}`
+      : `${prompt}（画面质感自然，不添加水印或乱码文字）`);
   if (apimartCreative) {
     const taskId = await apimartCreative.submitImage(kind, description, reference);
     onTaskAccepted(taskId);
@@ -365,8 +378,24 @@ async function waitAvatar(id, target) {
       if (relayed) return writeFile(target, await relay.media(output.results?.video_url, 32 * 1024 * 1024));
       const url = new URL(output.results.video_url);
       if (url.protocol !== 'https:') throw new Error('数字人返回的视频地址无效。');
-      const video = await request(url, {}, 90000);
-      await pipeline(video.body, createWriteStream(target));
+      const video = await request(url, { redirect: 'error' }, 90000);
+      const len = Number(video.headers.get('content-length') || 0);
+      if (Number.isFinite(len) && len > 64 * 1024 * 1024) throw new Error('数字人视频体积超出限制。');
+      let received = 0;
+      const body = video.body;
+      if (!body) throw new Error('数字人视频响应为空。');
+      const out = createWriteStream(target);
+      try {
+        for await (const chunk of body) {
+          received += chunk.length;
+          if (received > 64 * 1024 * 1024) throw new Error('数字人视频体积超出限制。');
+          out.write(chunk);
+        }
+        await new Promise((res, rej) => { out.end(res); out.on('error', rej); });
+      } catch (err) {
+        out.destroy();
+        throw err;
+      }
       return;
     }
     if (['FAILED', 'CANCELED', 'UNKNOWN'].includes(output?.task_status)) throw new Error('数字人任务未完成，请检查口播和形象设置。');
@@ -378,4 +407,4 @@ async function waitAvatar(id, target) {
 module.exports = { draft, fallbackTemplateLines, getVisualCue, getShotDirections, listSkills, moderate, speech, submitAvatar, waitAvatar, image, optimizeProductPrompt, languages,
   get scriptAI() { return config.providerRuntime.scriptAI; }, get imageAI() { return config.providerRuntime.imageAI; },
   get imageEditAI() { return config.providerRuntime.imageEditAI; },
-  videoModels, previewCheckout, voices, accents, validVoice };
+  videoModels, previewCheckout, voices, accents, validVoice, speechReady };

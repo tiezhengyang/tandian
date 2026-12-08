@@ -1,10 +1,11 @@
 const multer = require('multer');
 const { randomUUID, createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
-const { open, rename, rm } = require('node:fs/promises');
+const { open, readFile, rename, rm } = require('node:fs/promises');
 const { join } = require('node:path');
 const config = require('./config');
 const media = require('./render');
+const providers = require('./providers');
 const { findTemplate, describeRemix } = require('./templates');
 const { inspectTemplateClip } = require('./template-process');
 const { generationPaused } = require('./admin-controls');
@@ -82,12 +83,16 @@ function registerTemplateReels(app, { lookup, replyToVideoRequest, queueVideo, p
       try { await inspectTemplateClip(processFile.path, processSeconds, remix.audioSource === 'process'); }
       catch (error) { return fail(422, error.message); }
       const photoIds = {};
+      const imgModActive = Boolean(config.live || (process.env.MODERATION_URL && process.env.MODERATION_TOKEN));
       for (const [i, slot] of photoSlots.entries()) {
         photoIds[slot] = randomUUID();
         const target = media.assetsPath(photoIds[slot]);
         created.push(target);
         try { await media.normalizeImage(files[i].path, target); }
         catch { return fail(422, '照片无法解码，请重新选择。'); }
+        if (imgModActive) {
+          await providers.moderate('image', { imageBase64: (await readFile(target)).toString('base64'), mime: 'image/jpeg' });
+        }
       }
       const processClip = randomUUID();
       const processPath = join(media.uploadsDir, processClip + '.mp4');

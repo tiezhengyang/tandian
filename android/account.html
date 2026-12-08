@@ -33,11 +33,11 @@
           <span class="entry-icon is-vip" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 7.5 13l4.5-6.5L16.5 13l4-4.5-1.5 9.5H5L3.5 8.5Z"/><path d="M6 20h12"/></svg>
           </span>
-          <span class="account-vip-tag">会员权益</span>
+          <span id="account-entry-vip-tag" class="account-vip-tag">未开通</span>
         </div>
         <div class="account-entry-copy">
-          <strong>会员套餐</strong>
-          <p>月卡 / 季卡 / 年卡套餐 ›</p>
+          <strong id="account-entry-vip-title">会员套餐</strong>
+          <p id="account-entry-vip-sub">月卡 / 季卡 / 年卡套餐 ›</p>
         </div>
       </button>
       <button type="button" id="open-credits-sheet" class="account-entry-card account-entry-credits">
@@ -45,28 +45,13 @@
           <span class="entry-icon is-credits" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 14h6l-1 7 9-11h-6l0-7Z"/></svg>
           </span>
+          <span id="account-entry-credits-tag" class="account-vip-tag">积分充值</span>
         </div>
         <div class="account-entry-copy">
-          <strong>余额充值</strong>
-          <p id="account-entry-balance">可用余额：暂不可查 ›</p>
+          <strong id="account-entry-credits-title">我的积分</strong>
+          <p id="account-entry-balance">0 积分 · 点击立即充值 ›</p>
         </div>
       </button>
-    </section>
-
-    <section class="account-card" aria-labelledby="account-benefits-title">
-      <div class="split"><h2 id="account-benefits-title">账户权益</h2><button id="benefits-refresh" type="button" class="text-button">刷新权益</button></div>
-      <p id="benefits-summary" role="status">连接服务后查看会员和积分。</p>
-      <details id="benefits-identity" hidden><summary>服务用户编号</summary><label>查询与售后使用<input id="benefits-owner" type="text" readonly></label></details>
-      <details id="benefits-contact" hidden>
-        <summary>售后联系手机</summary>
-        <p id="benefits-phone-state"></p>
-        <form id="benefits-contact-form">
-          <label>联系手机<input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="本人提供的 11 位手机号码" required></label>
-          <label class="account-consent"><input name="consent" type="checkbox" required><span>我同意将此号码保存至当前服务，用于与我联系账户和售后事项。管理员查看完整号码会留下记录。</span></label>
-          <div class="action-row"><button type="submit" class="primary">保存联系手机</button><button id="benefits-revoke-phone" type="button" class="secondary" hidden>撤回并删除号码</button></div>
-        </form>
-        <p id="benefits-contact-status" role="status"></p>
-      </details>
     </section>
 
     <section class="account-card account-assets-card" aria-labelledby="account-assets-title">
@@ -117,6 +102,13 @@
     <section class="account-card account-other-card" aria-labelledby="account-other-title">
       <h2 id="account-other-title">其他服务</h2>
       <div class="account-menu-list">
+        <button type="button" class="account-menu-row" id="account-open-ledger">
+          <span class="menu-row-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a2 2 0 0 1 2 2v13l-2.5-1.6L15 19l-3-1.8L9 19l-2.5-1.6L4 19V6a2 2 0 0 1 2-2Z"/><path d="M8.5 9.5h7M8.5 13h4.5"/></svg>
+            <span>充值与积分明细</span>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
         <button type="button" class="account-menu-row" id="account-open-tutorial">
           <span class="menu-row-main">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.6 2.6 0 0 1 4.9 1.2c0 1.6-2.5 2.1-2.5 3.6"/><circle cx="12" cy="17.2" r=".7" fill="currentColor" stroke="none"/></svg>
@@ -127,7 +119,21 @@
         <button type="button" class="account-menu-row" id="account-jump-terms">
           <span class="menu-row-main">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.8h7.5L18.5 8v12.2H7V3.8Z"/><path d="M14.5 3.8V8h4M9.5 12h6M9.5 15.5h4.5"/></svg>
-            <span>服务协议与充值须知</span>
+            <span>服务协议与隐私政策</span>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="account-menu-row" id="account-open-feedback">
+          <span class="menu-row-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8A2.5 2.5 0 0 1 17.5 17H9l-5 3.5V6.5Z"/></svg>
+            <span>联系客服与问题反馈</span>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="account-menu-row" id="account-open-delete">
+          <span class="menu-row-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01"/><path d="M10.3 3.9 2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+            <span>注销账号与清除数据</span>
           </span>
           <span aria-hidden="true">›</span>
         </button>
@@ -138,18 +144,18 @@
   </div>
 
   <dialog id="android-wallet-sheet" aria-labelledby="wallet-sheet-title">
-    <div class="wallet-sheet-page">
-      <header class="wallet-sheet-header">
+    <div class="wallet-sheet-page asset-sheet-page">
+      <header class="wallet-sheet-header asset-sheet-header">
         <button type="button" id="wallet-sheet-close" class="account-close" aria-label="返回我的">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
         </button>
         <h2 id="wallet-sheet-title">账户与充值</h2>
-        <span class="wallet-header-spacer" aria-hidden="true"></span>
+        <button type="button" id="wallet-open-ledger" class="wallet-header-pill-btn">明细</button>
       </header>
 
       <div class="auth-tabs wallet-tabs" role="tablist" aria-label="充值类型">
         <button type="button" class="auth-tab" role="tab" data-wallet-tab="vip" aria-selected="false">会员套餐</button>
-        <button type="button" class="auth-tab" role="tab" data-wallet-tab="credits" aria-selected="true">余额充值</button>
+        <button type="button" class="auth-tab" role="tab" data-wallet-tab="credits" aria-selected="true">积分充值</button>
       </div>
 
       <section id="wallet-panel-vip" class="wallet-section account-vip-card" hidden>
@@ -157,78 +163,144 @@
           <h3>商家会员套餐</h3>
           <span class="account-vip-tag">按期赠分</span>
         </div>
-        <p class="hint wallet-section-desc">当前由运营登记开通或续期，按所选周期一次发放积分，可在「账户权益」查看。线上会员充值待开放。</p>
+        <p class="hint wallet-section-desc">会员充值后立即按套餐档位发放可用积分，支持全部探店模板、多时长视频及 AI 生图（当前支持平台开通与测试联调）。</p>
         <div class="vip-tier-list" role="radiogroup" aria-label="选择商家会员套餐">
-          <button type="button" class="vip-tier-card" data-vip-plan="monthly" data-vip-name="标准月卡（单店）" data-vip-price="¥59/月" aria-pressed="false">
+          <button type="button" class="vip-tier-card" data-vip-plan="monthly" data-vip-name="标准月卡（300积分）" data-vip-price="¥59/月" data-vip-fen="5900" aria-pressed="false">
             <div class="vip-tier-head">
               <div>
                 <strong>标准月卡 · 单店探店</strong>
-                <span class="vip-tier-sub">含 300 积分/月 · 灵活尝鲜</span>
+                <span class="vip-tier-sub">含 300 积分 · 约可做 2-3 条 15-18 秒视频</span>
               </div>
               <div class="vip-tier-price"><strong>¥59</strong><span>/月</span></div>
             </div>
-            <p class="hint">规划权益 · 待开放</p>
             <ul class="vip-tier-perks">
-              <li>解锁全部 4 大风格探店模板与高清导出</li>
-              <li>标准 AI 出片队列 · 最多保存 10 份门店资产</li>
+              <li>支持 3 路并发生成（非会员 2 路）与全部多时长模板</li>
+              <li>支持 AI 生成门店/产品图与失败自动退还积分</li>
             </ul>
           </button>
 
-          <button type="button" class="vip-tier-card" data-vip-plan="quarterly" data-vip-name="成长季卡（多店推荐）" data-vip-price="¥149/季" aria-pressed="true">
+          <button type="button" class="vip-tier-card" data-vip-plan="quarterly" data-vip-name="成长季卡（1000积分）" data-vip-price="¥149/季" data-vip-fen="14900" aria-pressed="true">
             <div class="vip-tier-head">
               <div>
                 <div class="vip-tier-title-row">
                   <strong>成长季卡 · 多店爆款</strong>
                   <span class="vip-tier-badge">推荐 · 省¥28</span>
                 </div>
-                <span class="vip-tier-sub">含 1000 积分/季（多赠 100 积分）</span>
+                <span class="vip-tier-sub">含 1000 积分（多赠 100 积分）</span>
               </div>
               <div class="vip-tier-price"><strong>¥149</strong><span>/季</span></div>
             </div>
-            <p class="hint">规划权益 · 待开放</p>
             <ul class="vip-tier-perks">
-              <li>9:16 竖屏 / 16:9 横屏双画幅无水印导出</li>
-              <li>优先高速出片通道 · 门店与产品库扩容至 50 个</li>
+              <li>支持 3 路并发生成 · 9:16 / 16:9 双画幅与专属形象</li>
+              <li>多门店多产品资料管理 · 失败 100% 退还积分</li>
             </ul>
           </button>
 
-          <button type="button" class="vip-tier-card" data-vip-plan="yearly" data-vip-name="旗舰年卡（连锁门店）" data-vip-price="¥499/年" aria-pressed="false">
+          <button type="button" class="vip-tier-card" data-vip-plan="yearly" data-vip-name="旗舰年卡（4500积分）" data-vip-price="¥499/年" data-vip-fen="49900" aria-pressed="false">
             <div class="vip-tier-head">
               <div>
                 <div class="vip-tier-title-row">
-                  <strong>旗舰年卡 · 连锁门店</strong>
+                  <strong>旗舰年卡 · 全年畅享</strong>
                   <span class="vip-tier-badge is-gold">超值 · 省¥209</span>
                 </div>
-                <span class="vip-tier-sub">含 4500 积分/年（多赠 900 积分）</span>
+                <span class="vip-tier-sub">含 4500 积分（多赠 900 积分）</span>
               </div>
               <div class="vip-tier-price"><strong>¥499</strong><span>/年</span></div>
             </div>
-            <p class="hint">规划权益 · 待开放</p>
             <ul class="vip-tier-perks">
-              <li>全站商用模板畅用 + 专属出镜数字人名额</li>
-              <li>VIP 极速算力队列 + 一对一专属运营客服</li>
+              <li>尊享 4 路并发队列通道与专属定制 AI 形象无限创建</li>
+              <li>全年稳定供分，适合个人高频日更与长期持续出片</li>
             </ul>
           </button>
         </div>
-        <button type="button" id="vip-subscribe-btn" class="primary">查看成长季卡开通说明</button>
-        <p id="vip-payment-note" class="hint" role="status" aria-live="polite">当前方案为成长季卡（多店推荐） ¥149/季。</p>
+        <div class="action-row">
+          <button type="button" id="vip-subscribe-btn" class="primary block">立即开通成长季卡 · ¥149</button>
+        </div>
+        <p id="vip-payment-note" class="hint" role="status" aria-live="polite">当前方案为成长季卡（1000积分） ¥149/季。</p>
         <button type="button" id="vip-open-terms" class="text-button wallet-terms-link">查看充值须知与服务条款 ›</button>
       </section>
 
       <section id="wallet-panel-credits" class="wallet-section account-credits-card">
-        <div class="account-balance" aria-label="钱包" aria-live="polite">
-          <div class="account-balance-top">
-            <span>账户余额</span>
-            <span class="account-balance-badge">按需使用</span>
+        <div id="points-pack-section" class="points-pack-section">
+          <div class="split wallet-section-head">
+            <h3>积分充值</h3>
+            <span class="account-vip-tag">即时到账</span>
           </div>
-          <p id="account-wallet-balance">可用余额：暂不可查</p>
-          <p id="account-wallet-usage" hidden></p>
+          <p class="hint wallet-section-desc">按需补充可用积分（生成失败 100% 退还积分），开通后立即到账。</p>
+          <div id="points-pack-list" class="points-pack-grid" role="radiogroup" aria-label="选择积分充值包">
+            <button type="button" class="points-pack-card" data-points-sku="pack-100" data-points-label="100 积分体验包" data-points-fen="990" aria-pressed="false">
+              <strong>100 积分</strong>
+              <span class="points-pack-bonus">体验档 · 约1条视频</span>
+              <span class="points-pack-price">¥9.90</span>
+            </button>
+            <button type="button" class="points-pack-card" data-points-sku="pack-320" data-points-label="320 积分超值包" data-points-fen="2900" aria-pressed="true">
+              <strong>320 积分</strong>
+              <span class="points-pack-bonus">多赠 20 分 · 推荐</span>
+              <span class="points-pack-price">¥29.00</span>
+            </button>
+            <button type="button" class="points-pack-card" data-points-sku="pack-1150" data-points-label="1150 积分店主包" data-points-fen="9900" aria-pressed="false">
+              <strong>1150 积分</strong>
+              <span class="points-pack-bonus">多赠 150 积分</span>
+              <span class="points-pack-price">¥99.00</span>
+            </button>
+            <button type="button" class="points-pack-card" data-points-sku="pack-3600" data-points-label="3600 积分尊享包" data-points-fen="29900" aria-pressed="false">
+              <strong>3600 积分</strong>
+              <span class="points-pack-bonus">多赠 600 积分</span>
+              <span class="points-pack-price">¥299.00</span>
+            </button>
+          </div>
+          <button type="button" id="points-buy-btn" class="primary block">立即充值 320 积分 · ¥29.00</button>
+          <p id="points-buy-note" class="hint" role="status" aria-live="polite">当前选中 320 积分超值包（¥29.00）。</p>
         </div>
-        <p id="account-payment-amount" aria-live="polite" hidden></p>
-        <button type="button" id="account-recharge" class="primary" aria-describedby="account-payment-note account-terms" disabled>充值</button>
-        <p id="account-payment-note" role="status" aria-live="polite">支付宝充值暂未开通，不会扣款。</p>
+        <div id="wallet-cash-section" class="wallet-section" hidden>
+          <div class="account-balance" aria-label="账户额度" aria-live="polite">
+            <div class="account-balance-top">
+              <span>账户额度</span>
+              <span class="account-balance-badge">按需使用</span>
+            </div>
+            <p id="account-wallet-balance">暂不可查</p>
+            <p id="account-wallet-usage" hidden></p>
+          </div>
+          <p id="account-payment-amount" aria-live="polite" hidden></p>
+          <button type="button" id="account-recharge" class="primary" aria-describedby="account-payment-note account-terms" disabled>充值</button>
+          <p id="account-payment-note" role="status" aria-live="polite">支付宝充值暂未开通，不会扣款。</p>
+        </div>
         <button type="button" id="wallet-open-terms" class="text-button wallet-terms-link">查看充值须知与服务条款 ›</button>
       </section>
+    </div>
+  </dialog>
+  <dialog id="android-ledger-sheet" aria-labelledby="ledger-sheet-title">
+    <div class="wallet-sheet-page asset-sheet-page">
+      <header class="wallet-sheet-header asset-sheet-header">
+        <button type="button" id="ledger-sheet-close" class="account-close" aria-label="返回上一页">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h2 id="ledger-sheet-title">充值与积分明细</h2>
+        <button type="button" id="ledger-refresh" class="wallet-header-pill-btn">刷新</button>
+      </header>
+
+      <section class="ledger-summary-card" aria-label="会员与积分概览">
+        <div class="ledger-stat-grid">
+          <div class="ledger-stat-item">
+            <span>可用积分</span>
+            <strong id="ledger-stat-points">0</strong>
+          </div>
+          <div class="ledger-stat-item">
+            <span>冻结中积分</span>
+            <strong id="ledger-stat-held">0</strong>
+          </div>
+        </div>
+        <p id="ledger-stat-member" class="ledger-member-note">未开通会员 · 支持按需充值积分</p>
+      </section>
+
+      <div class="ledger-filter-tabs" role="tablist" aria-label="流水筛选">
+        <button type="button" class="ledger-filter-btn" role="tab" data-ledger-filter="all" aria-selected="true">全部记录</button>
+        <button type="button" class="ledger-filter-btn" role="tab" data-ledger-filter="credit" aria-selected="false">充值入账</button>
+        <button type="button" class="ledger-filter-btn" role="tab" data-ledger-filter="debit" aria-selected="false">使用扣分</button>
+      </div>
+
+      <p id="ledger-status-note" class="hint ledger-status-note" hidden></p>
+      <ul id="benefits-ledger-list" class="benefits-ledger-list"></ul>
     </div>
   </dialog>
   <dialog id="android-recharge-terms-dialog" aria-labelledby="account-notice">
@@ -362,6 +434,18 @@
             <button type="button" id="sheet-product-cam-btn" class="quick-upload-btn">相机拍摄</button>
           </div>
         </div>
+        <div id="sheet-product-ai-box" class="asset-photo-block">
+          <div class="split">
+            <span class="asset-field-label">AI 生成菜品示意图</span>
+            <small class="hint">缺少实拍时可用描述直接生成</small>
+          </div>
+          <textarea id="sheet-product-ai-prompt" rows="2" maxlength="300" placeholder="例如：老长沙小炒黄牛肉，青红椒蒜片大火爆炒，热气腾腾装在复古铁锅中"></textarea>
+          <div class="action-row">
+            <button type="button" id="sheet-product-optimize" class="secondary">AI 润色描述</button>
+            <button type="button" id="sheet-product-generate" class="primary">生成产品图</button>
+          </div>
+          <p id="sheet-product-ai-status" class="hint" role="status" hidden></p>
+        </div>
         <p id="sheet-product-status" class="auth-status" role="status" hidden></p>
         <button type="submit" id="sheet-product-save" class="primary block">保存产品</button>
         <button type="button" id="sheet-product-delete" class="secondary block profile-logout-btn" hidden>删除该产品</button>
@@ -387,21 +471,23 @@
           </div>
 
           <div id="hosts-creator-upload" class="hosts-creator-panel">
-            <p class="hint">上传本人照片或已获得肖像授权的出镜人像，可直接用于所有探店模板。</p>
-            <label class="asset-auth-check">
-              <input id="sheet-host-authorized" type="checkbox" checked>
-              <span>我已确认获得该人物的肖像使用授权</span>
-            </label>
             <input id="sheet-host-file" type="file" accept="image/jpeg,image/png" hidden>
             <div class="hosts-upload-actions">
-              <button type="button" id="sheet-host-album-btn" class="primary">从相册上传照片</button>
+              <button type="button" id="sheet-host-album-btn" class="primary">从相册上传形象照</button>
             </div>
+            <label class="asset-auth-check hosts-inline-check">
+              <input id="sheet-host-authorized" type="checkbox" checked>
+              <span>已获本人肖像使用授权（上传后可直接用于模板视频）</span>
+            </label>
           </div>
 
           <div id="hosts-creator-ai" class="hosts-creator-panel" hidden>
             <label class="quick-field">
-              <span>描述你想定制的出镜达人</span>
-              <textarea id="sheet-host-prompt" rows="3" maxlength="300" placeholder="例如：小红书日常探店女生，浅咖色针织开衫，自然窗光微笑，干净室内咖啡馆背景"></textarea>
+              <div class="hosts-field-head">
+                <span>描述想定制的出镜形象</span>
+                <small class="hint">穿搭 · 场景 · 风格自由写</small>
+              </div>
+              <textarea id="sheet-host-prompt" rows="2" maxlength="300" placeholder="例如：小红书探店女生，浅咖针织开衫，自然窗光微笑"></textarea>
             </label>
             <div class="hosts-prompt-chips" aria-label="快速填入灵感">
               <button type="button" class="hosts-prompt-chip" data-host-preset="小红书咖啡探店风女生，浅灰亚麻衬衫、自然窗光、亲切微笑">咖啡探店女生</button>
@@ -412,11 +498,12 @@
             <p id="sheet-host-ai-hint" class="hint" hidden>开通出片与生图服务后即可按描述生成专属虚拟达人。</p>
           </div>
 
-          <p id="sheet-host-status" class="auth-status" role="status" hidden></p>
+          <p id="sheet-host-status" class="auth-status hosts-status-pill" role="status" hidden></p>
         </section>
 
         <div class="asset-summary-bar hosts-list-head">
           <strong>我的专属形象</strong>
+          <span class="hint">点按选用 · 右下角可放大看图</span>
         </div>
 
         <div id="account-hosts-grid" class="account-host-grid"></div>
@@ -474,23 +561,23 @@
       <img class="auth-brand-logo" src="/studio-assets/stellar-logo.png" alt="" width="48" height="48">
       <h2 id="auth-dialog-title">欢迎使用流光智能探店</h2>
     </div>
-    <form id="auth-panel-onekey" class="auth-form auth-onekey-form">
+    <form id="auth-panel-sms" class="auth-form auth-sms-form">
+      <div class="auth-sms-inputs">
+        <input id="auth-sms-phone" class="auth-sms-input" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="请输入 11 位手机号码" aria-label="手机号码">
+        <div class="auth-sms-code-row">
+          <input id="auth-sms-code" class="auth-sms-input" type="text" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="输入 6 位验证码" aria-label="验证码">
+          <button type="button" id="auth-sms-send" class="auth-sms-send-btn">获取验证码</button>
+        </div>
+      </div>
+      <span class="auth-onekey-note">支持手机号验证码一键登录并绑定独立云端账户。</span>
+      <button type="submit" id="auth-sms-submit" class="primary block auth-onekey-btn">登录账号</button>
+    </form>
+    <form id="auth-panel-onekey" class="auth-form auth-onekey-form" hidden>
       <div class="auth-onekey-phone-block">
         <strong class="auth-onekey-number">本地体验</strong>
         <span class="auth-onekey-note">素材和草稿保存在此设备</span>
       </div>
       <button type="submit" id="auth-onekey-submit" class="primary block auth-onekey-btn">进入本地体验</button>
-    </form>
-    <form id="auth-panel-sms" class="auth-form auth-sms-form" hidden>
-      <div class="auth-sms-inputs">
-        <input id="auth-sms-phone" class="auth-sms-input" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="请输入 11 位手机号码" aria-label="手机号码">
-        <div class="auth-sms-code-row">
-          <input id="auth-sms-code" class="auth-sms-input" type="text" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 位本机体验码" aria-label="本机体验码">
-          <button type="button" id="auth-sms-send" class="auth-sms-send-btn">查看体验码</button>
-        </div>
-      </div>
-      <span class="auth-onekey-note">手机号仅作本地显示，体验码在此页面查看。</span>
-      <button type="submit" id="auth-sms-submit" class="primary block auth-onekey-btn">进入手机号体验</button>
     </form>
     <form id="auth-panel-service" class="auth-form auth-sms-form" hidden>
       <p id="auth-service-origin" class="auth-onekey-note"></p>
@@ -503,7 +590,7 @@
     </label>
     <div id="auth-legal-preview" class="auth-legal-preview" hidden></div>
     <p id="auth-status" class="auth-status" role="status" hidden></p>
-    <button type="button" id="auth-mode-switch" class="auth-mode-switch">手机号本地体验 ›</button>
+    <button type="button" id="auth-mode-switch" class="auth-mode-switch">本地匿名体验 ›</button>
     <button type="button" id="auth-service-switch" class="auth-mode-switch">使用设备接入码 ›</button>
   </div>
 </dialog>
@@ -540,5 +627,116 @@
       <button type="submit" id="profile-save-btn" class="primary block">保存资料</button>
       <button type="button" id="profile-logout-btn" class="secondary block profile-logout-btn" hidden>退出登录</button>
     </form>
+  </div>
+</dialog>
+<dialog id="android-legal-dialog" aria-labelledby="legal-dialog-title">
+  <div class="auth-sheet">
+    <div class="split auth-head">
+      <h2 id="legal-dialog-title">用户服务协议与隐私政策</h2>
+      <button type="button" id="legal-dialog-close" class="sheet-close-x" aria-label="关闭协议窗口"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="auth-tabs" role="tablist" aria-label="协议与政策切换">
+      <button type="button" class="auth-tab" role="tab" data-legal-tab="terms" aria-selected="true">用户服务协议</button>
+      <button type="button" class="auth-tab" role="tab" data-legal-tab="privacy" aria-selected="false">隐私政策与清单</button>
+    </div>
+    <div id="legal-panel-terms" class="legal-doc-body">
+      <p><strong>1. 服务说明：</strong>「流光智能探店」由星造娱乐传媒(深圳)有限公司提供，面向本地生活商家与创作者提供探店短视频AI合成、文案生成与数字人出镜工具。</p>
+      <p><strong>2. 素材与肖像合规：</strong>您应确保上传的门店环境照、菜品图及出镜人像已取得合法所有权或本人书面授权，不得上传侵权、违法、虚假宣传或侵犯他人隐私的素材。</p>
+      <p><strong>3. 计费、积分与退费：</strong>提交视频或 AI 生图时先冻结对应积分；成片通过时长与音画校验后结算扣分，生成失败自动全额退还冻结积分。</p>
+      <p><strong>4. AI 生成标识：</strong>成片将按法规与平台规则保留 AI 生成提示标识，发布前请核对商家信息与商品价格真实性。</p>
+    </div>
+    <div id="legal-panel-privacy" class="legal-doc-body" hidden>
+      <p><strong>1. 设备与素材权限：</strong>仅在您主动选择「从相册添加」「相机拍摄」或「保存到相册」时调用系统媒体选择器、相机与相册写入权限，后台不会私自扫描相册。</p>
+      <p><strong>2. 手机号码用途：</strong>在「账户权益」主动提交的联系手机仅用于客服售后联系与账号核对，支持随时在「账户权益」撤回并彻底删除。</p>
+      <p><strong>3. 第三方服务与数据共享：</strong></p>
+      <ul>
+        <li><strong>支付宝 App 支付 SDK：</strong>仅在您发起会员或积分充值下单时传输商户订单信息用于拉起收银台；到账以服务端验签通知为准。</li>
+        <li><strong>云端 AI 生成服务（APIMart 等）：</strong>仅在您确认提交后发送本次选定的门店/产品/人物参考图与文案（链接通常保留 3 天），用于生成视频或图片。</li>
+      </ul>
+      <p><strong>4. 账号注销与数据删除：</strong>您可随时在「我的 → 其他服务 → 注销账号与清除数据」自助注销并彻底清除服务端资料与本机缓存。</p>
+    </div>
+    <div class="action-row">
+      <button type="button" id="legal-open-recharge-terms" class="secondary block">查看充值须知</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="android-feedback-dialog" aria-labelledby="feedback-dialog-title">
+  <div class="auth-sheet">
+    <div class="split auth-head">
+      <div>
+        <h2 id="feedback-dialog-title">联系客服与问题反馈</h2>
+        <p class="hint">可复制用户编号联系运营，或直接提交问题留言</p>
+      </div>
+      <button type="button" id="feedback-dialog-close" class="sheet-close-x" aria-label="关闭反馈窗口"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <form id="feedback-form" class="auth-form">
+      <label class="quick-field">
+        <span>服务用户编号</span>
+        <div class="action-row">
+          <input id="feedback-owner-copy" type="text" readonly placeholder="连接服务后显示">
+          <button type="button" id="feedback-copy-owner-btn" class="secondary">复制</button>
+        </div>
+      </label>
+      <label class="quick-field">
+        <span>问题类型</span>
+        <select id="feedback-category">
+          <option value="template">模板效果 / 文案建议</option>
+          <option value="billing">积分 / 会员 / 充值问题</option>
+          <option value="bug">成片异常 / 功能故障</option>
+          <option value="other">其他合作或咨询</option>
+        </select>
+      </label>
+      <label class="quick-field">
+        <span>问题描述</span>
+        <textarea id="feedback-message" rows="3" maxlength="300" placeholder="请描述遇到的问题、模板名称或需求（1–300字）" required></textarea>
+      </label>
+      <p id="feedback-status" class="auth-status" role="status" hidden></p>
+      <button type="submit" id="feedback-submit" class="primary block">提交反馈</button>
+    </form>
+    <details id="feedback-history">
+      <summary>我的反馈记录与处理进度</summary>
+      <ul id="feedback-history-list" class="benefits-ledger-list"><li class="hint">暂无提交记录</li></ul>
+    </details>
+    <details id="benefits-contact" hidden>
+      <summary>预留售后联系手机</summary>
+      <p id="benefits-phone-state" class="hint"></p>
+      <form id="benefits-contact-form" class="auth-form">
+        <label class="quick-field"><span>联系手机</span><input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="本人提供的 11 位手机号码" required></label>
+        <label class="account-consent"><input name="consent" type="checkbox" required><span>我同意将此号码保存至当前服务，用于与我联系账户和售后事项。管理员查看完整号码会留下记录。</span></label>
+        <div class="action-row"><button type="submit" class="primary">保存联系手机</button><button id="benefits-revoke-phone" type="button" class="secondary" hidden>撤回并删除号码</button></div>
+      </form>
+      <p id="benefits-contact-status" role="status"></p>
+    </details>
+  </div>
+</dialog>
+<dialog id="android-delete-dialog" aria-labelledby="delete-dialog-title">
+  <div class="auth-sheet">
+    <div class="split auth-head">
+      <div>
+        <h2 id="delete-dialog-title">注销账号与清除数据</h2>
+        <p class="hint">注销后不可恢复，请谨慎操作</p>
+      </div>
+      <button type="button" id="delete-dialog-close" class="sheet-close-x" aria-label="关闭注销窗口"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="auth-form">
+      <p class="hint">确认注销后，将删除本机保存的所有门店/产品资料、草稿与本地头像，同时清除服务端联系信息、门店数据与历史作品记录。</p>
+      <label class="account-consent"><input id="delete-account-confirm" type="checkbox"><span>我已知晓注销不可撤销，确认清除所有数据。</span></label>
+      <p id="delete-account-status" class="auth-status" role="status" hidden></p>
+      <button type="button" id="delete-account-submit" class="secondary block profile-logout-btn">确认永久注销</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="android-image-lightbox" aria-label="全屏查看照片">
+  <div class="lightbox-stage">
+    <div class="lightbox-topbar">
+      <span id="lightbox-caption" class="lightbox-caption">照片预览</span>
+      <button type="button" id="lightbox-close" class="lightbox-close-btn" aria-label="关闭全屏预览">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="lightbox-canvas" class="lightbox-canvas">
+      <img id="lightbox-image" alt="">
+    </div>
+    <p class="lightbox-hint">轻点画面或按返回退出全屏</p>
   </div>
 </dialog>

@@ -29,7 +29,7 @@ function endOfTerm(start, months) {
   return local.getTime() - chinaOffset;
 }
 
-function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, secret }) {
+function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, requireWrite = requireAdministrator, secret, pointsUsage = null }) {
   const adminRouter = express.Router();
   const accountRouter = express.Router();
   const key = hkdfSync('sha256', secret, '', 'tandian/account-contact/v1', 32);
@@ -76,9 +76,21 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
       id INTEGER PRIMARY KEY, owner TEXT NOT NULL REFERENCES managed_users(owner), action TEXT NOT NULL,
       source TEXT NOT NULL, policy TEXT NOT NULL, created INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS user_feedback (
+      id INTEGER PRIMARY KEY, owner TEXT NOT NULL REFERENCES managed_users(owner),
+      category TEXT NOT NULL, message TEXT NOT NULL, created INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open', admin_note TEXT, resolved_at INTEGER, resolved_by TEXT
+    );
   `);
+  const hasUserCol = col => db.prepare('PRAGMA table_info(managed_users)').all().some(c => c.name === col);
+  if (!hasUserCol('contact_verified')) db.exec('ALTER TABLE managed_users ADD COLUMN contact_verified INTEGER NOT NULL DEFAULT 0');
+  const hasFbCol = col => db.prepare('PRAGMA table_info(user_feedback)').all().some(c => c.name === col);
+  if (!hasFbCol('status')) db.exec("ALTER TABLE user_feedback ADD COLUMN status TEXT NOT NULL DEFAULT 'open'");
+  if (!hasFbCol('admin_note')) db.exec('ALTER TABLE user_feedback ADD COLUMN admin_note TEXT');
+  if (!hasFbCol('resolved_at')) db.exec('ALTER TABLE user_feedback ADD COLUMN resolved_at INTEGER');
+  if (!hasFbCol('resolved_by')) db.exec('ALTER TABLE user_feedback ADD COLUMN resolved_by TEXT');
   const tables = ['stores','products','assets','jobs','image_requests','checkout_orders','studio_drafts','studio_settings',
-    'saved_avatars','saved_templates','avatar_profiles','alipay_orders','alipay_credits','wallet_usage'];
+    'saved_avatars','saved_templates','avatar_profiles','alipay_orders','alipay_credits','wallet_usage','points_usage','commerce_orders'];
   const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
   const historical = tables.filter(table=>exists.get(table)).map(table=>'SELECT owner FROM '+table);
   if (historical.length) db.exec('INSERT OR IGNORE INTO managed_users(owner) '+historical.join(' UNION '));
@@ -89,7 +101,7 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
   const readPhone = db.prepare('SELECT contact_cipher FROM managed_users WHERE owner=?');
   const fields = `u.owner,u.first_login AS firstLogin,u.last_login AS lastLogin,u.banned,u.version,
     u.member_plan AS memberPlan,u.member_until AS memberUntil,u.contact_mask AS contactMasked,
-    u.contact_changed AS contactChanged,u.contact_version AS contactVersion,
+    u.contact_changed AS contactChanged,u.contact_version AS contactVersion,u.contact_verified AS contactVerified,
     coalesce(nullif(s.name,''),(SELECT trim(json_extract(CASE WHEN json_valid(j.input) THEN j.input ELSE '{}' END,'$.facts.shop'))
       FROM jobs j WHERE j.owner=u.owner AND j.deleted_at IS NULL
       AND nullif(trim(json_extract(CASE WHEN json_valid(j.input) THEN j.input ELSE '{}' END,'$.facts.shop')),'') IS NOT NULL
@@ -99,9 +111,14 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
   const readUser = db.prepare('SELECT '+fields+fromUsers+' WHERE u.owner=?');
   function present(row) {
     if (!row) return null;
-    const item={...row,banned:Boolean(row.banned),memberActive:row.memberUntil>Date.now() && Object.hasOwn(plans,row.memberPlan)};
+    const item={...row,banned:Boolean(row.banned),contactVerified:Boolean(row.contactVerified),memberActive:row.memberUntil>Date.now() && Object.hasOwn(plans,row.memberPlan)};
+    const pointsState = pointsUsage ? pointsUsage.balance(row.owner) : { earnedPoints: row.points, availablePoints: row.points, heldPoints: 0, spentPoints: 0 };
+    item.earnedPoints = pointsState.earnedPoints;
+    item.heldPoints = pointsState.heldPoints;
+    item.spentPoints = pointsState.spentPoints;
+    if (pointsUsage) item.points = pointsState.availablePoints;
     item.memberLabel = item.memberPlan ? plans[item.memberPlan]?.label || null : null;
-    item.contactSource = item.contactMasked ? '本人在账户页填写，手机号未经验证' : null;
+    item.contactSource = item.contactMasked ? (item.contactVerified ? '短信验证码登录已核验' : '本人在账户页填写，手机号未经验证') : null;
     return item;
   }
   const historyQuery = db.prepare(`SELECT d.id,d.action,d.reference,d.reason,d.actor,d.created,p.delta,p.balance,
@@ -112,7 +129,55 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
   function history(owner,page=1) {
     return {items:historyQuery.all(owner,pageSize,(page-1)*pageSize),page,pageSize,total:historySize.get(owner).n};
   }
-  const details = owner => ({ item:present(readUser.get(owner)), history:history(owner), plans });
+  function usageHistory(owner, limit = 20) {
+    const items = [];
+    if (exists.get('points_usage')) {
+      const rows = db.prepare(`
+        SELECT pu.target_id AS id, pu.kind, pu.points,
+               COALESCE(j.state, i.state) AS state,
+               COALESCE(j.created, i.created) AS created,
+               j.input AS jobInput, i.kind AS imageKind
+        FROM points_usage pu
+        LEFT JOIN jobs j ON pu.kind='video' AND j.id=pu.target_id
+        LEFT JOIN image_requests i ON pu.kind='image' AND i.id=pu.target_id
+        WHERE pu.owner=? ORDER BY COALESCE(j.created, i.created) DESC LIMIT ?
+      `).all(owner, limit);
+      for (const r of rows) {
+        let title = r.kind === 'image' ? (r.imageKind === 'avatar' ? 'AI 出镜形象生成' : 'AI 产品图生成') : 'AI 视频生成';
+        if (r.jobInput) {
+          try {
+            const p = JSON.parse(r.jobInput);
+            if (p?.facts?.shop || p?.facts?.dish) title = [p.facts.shop, p.facts.dish].filter(Boolean).join(' · ');
+          } catch {}
+        }
+        items.push({ id: r.id, kind: r.kind, currency: 'points', amount: r.points, state: r.state || 'QUEUED', title, created: r.created });
+      }
+    }
+    if (exists.get('wallet_usage')) {
+      const rows = db.prepare(`
+        SELECT wu.target_id AS id, wu.kind, wu.amount_fen AS amount,
+               COALESCE(j.state, i.state) AS state,
+               COALESCE(j.created, i.created) AS created,
+               j.input AS jobInput, i.kind AS imageKind
+        FROM wallet_usage wu
+        LEFT JOIN jobs j ON wu.kind='video' AND j.id=wu.target_id
+        LEFT JOIN image_requests i ON wu.kind='image' AND i.id=wu.target_id
+        WHERE wu.owner=? ORDER BY COALESCE(j.created, i.created) DESC LIMIT ?
+      `).all(owner, limit);
+      for (const r of rows) {
+        let title = r.kind === 'image' ? (r.imageKind === 'avatar' ? 'AI 出镜形象生成' : 'AI 产品图生成') : 'AI 视频生成';
+        if (r.jobInput) {
+          try {
+            const p = JSON.parse(r.jobInput);
+            if (p?.facts?.shop || p?.facts?.dish) title = [p.facts.shop, p.facts.dish].filter(Boolean).join(' · ');
+          } catch {}
+        }
+        items.push({ id: r.id, kind: r.kind, currency: 'fen', amount: r.amount, state: r.state || 'QUEUED', title, created: r.created });
+      }
+    }
+    return items.sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, limit);
+  }
+  const details = owner => ({ item:present(readUser.get(owner)), history:history(owner), usage:usageHistory(owner), plans });
   adminRouter.get('/users', (req,res)=>{
     const {q='',status='',page='1'}=req.query;
     const sensitiveQuery = typeof q==='string' && !/^[a-f\d]{64}$/i.test(q.trim()) && embeddedPhone.test(q);
@@ -177,7 +242,8 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
       if (action==='membership.revoke' && !active) return [409,'当前没有有效会员。'];
       const delta=grant?plans[plan].points:pointsAction?(action==='points.credit'?amount:-amount):0;
       const after=user.points+delta;
-      if (!Number.isSafeInteger(after) || after<0) return [409,'积分不足或余额超出可记录范围。'];
+      const availableAfter=(pointsUsage ? pointsUsage.balance(owner).availablePoints : user.points)+delta;
+      if (!Number.isSafeInteger(after) || after<0 || availableAfter<0) return [409,'积分不足或余额超出可记录范围。'];
       const id=addDocument.run(owner,action,reference,requestId.toLowerCase(),fingerprint,reason,req.admin.name,now).lastInsertRowid;
       bindRequest.run(requestId.toLowerCase(),id);
       if (delta) addPoints.run(id,owner,delta,after);
@@ -214,7 +280,8 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
   });
   const selfView = owner=>{
     const row=present(readUser.get(owner));
-    return {owner:row.owner,points:row.points,memberActive:row.memberActive,memberLabel:row.memberLabel,memberUntil:row.memberUntil,
+    return {owner:row.owner,points:row.points,earnedPoints:row.earnedPoints,heldPoints:row.heldPoints,spentPoints:row.spentPoints,
+      memberActive:row.memberActive,memberPlan:row.memberPlan,memberLabel:row.memberLabel,memberUntil:row.memberUntil,
       contactMasked:row.contactMasked,contactVersion:row.contactVersion,contactSource:row.contactSource};
   };
   accountRouter.get('/account/benefits',(req,res)=>{ensure.run(req.owner);res.json(selfView(req.owner));});
@@ -230,7 +297,7 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
       if (row.contactVersion!==contactVersion) return false;
       if (remove===true && !row.contactMasked) return true;
       const now=Date.now(), mask=remove===true?null:phone.slice(0,3)+'****'+phone.slice(-4);
-      db.prepare('UPDATE managed_users SET contact_cipher=?,contact_mask=?,contact_changed=?,contact_version=contact_version+1 WHERE owner=?')
+      db.prepare('UPDATE managed_users SET contact_cipher=?,contact_mask=?,contact_changed=?,contact_verified=0,contact_version=contact_version+1 WHERE owner=?')
         .run(remove===true?null:encrypt(req.owner,phone),mask,now,req.owner);
       db.prepare('INSERT INTO user_contact_consents(owner,action,source,policy,created) VALUES (?,?,?,?,?)')
         .run(req.owner,remove===true?'revoke':'consent','account-self-service','support-contact-v1',now);
@@ -239,8 +306,153 @@ function createAdminUsers({ db, transaction, recordAudit, requireAdministrator, 
     if (!changed) return jsonError(res,409,'联系方式已变更，请刷新后重新确认。');
     res.json(selfView(req.owner));
   });
+  accountRouter.get('/account/feedback',(req,res)=>{
+    const items=db.prepare('SELECT id,category,message,created,status,admin_note AS adminNote,resolved_at AS resolvedAt FROM user_feedback WHERE owner=? ORDER BY id DESC LIMIT 20').all(req.owner);
+    res.json({items});
+  });
+  accountRouter.post('/account/feedback',(req,res)=>{
+    const {category='other',message}=req.body || {};
+    const allowed=new Set(['bug','billing','template','other']);
+    const clean=typeof message==='string'?message.trim():'';
+    if (!allowed.has(category) || !clean || [...clean].length>300) {
+      return jsonError(res,400,'请选择反馈类型并填写 1–300 字内容。');
+    }
+    const since=Date.now()-86400000;
+    const recent=db.prepare('SELECT count(*) n FROM user_feedback WHERE owner=? AND created>=?').get(req.owner,since);
+    if (recent.n>=10) return jsonError(res,429,'今日反馈次数较多，请明天再试。');
+    ensure.run(req.owner);
+    const created=Date.now();
+    const id=db.prepare('INSERT INTO user_feedback(owner,category,message,created) VALUES (?,?,?,?)').run(req.owner,category,clean,created).lastInsertRowid;
+    res.status(201).json({id,ok:true,created});
+  });
+  adminRouter.get('/feedback',(req,res)=>{
+    const {q='',status='',category='',page='1'}=req.query;
+    if (!isPage(page) || typeof q!=='string' || q.length>160 || !['','open','resolved'].includes(status) ||
+        !['','bug','billing','template','other'].includes(category)) {
+      return jsonError(res,400,'筛选条件无效。');
+    }
+    const where=[], params=[];
+    if (q.trim()) {
+      where.push('(instr(lower(f.owner),lower(?))>0 OR instr(lower(f.message),lower(?))>0 OR instr(lower(coalesce(s.name,\'\')),lower(?))>0)');
+      params.push(q.trim(),q.trim(),q.trim());
+    }
+    if (status) { where.push('f.status=?'); params.push(status); }
+    if (category) { where.push('f.category=?'); params.push(category); }
+    const from=' FROM user_feedback f LEFT JOIN stores s ON s.owner=f.owner LEFT JOIN managed_users u ON u.owner=f.owner'+(where.length?' WHERE '+where.join(' AND '):'');
+    const items=db.prepare(`SELECT f.id,f.owner,f.category,f.message,f.created,f.status,f.admin_note AS adminNote,
+      f.resolved_at AS resolvedAt,f.resolved_by AS resolvedBy,coalesce(s.name,'') AS storeName,u.contact_mask AS contactMasked${from}
+      ORDER BY CASE WHEN f.status='open' THEN 0 ELSE 1 END, f.id DESC LIMIT ? OFFSET ?`)
+      .all(...params,pageSize,(Number(page)-1)*pageSize);
+    const total=db.prepare('SELECT count(*) AS n'+from).get(...params).n;
+    const openCount=db.prepare("SELECT count(*) AS n FROM user_feedback WHERE status='open'").get().n;
+    res.json({items,total,openCount,page:Number(page),pageSize});
+  });
+  adminRouter.post('/feedback/:id/resolve',requireWrite,(req,res)=>{
+    const id=Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id<1) return jsonError(res,400,'反馈编号无效。');
+    const {status='resolved',note=''}=req.body || {};
+    if (!['open','resolved'].includes(status) || !goodReason(note)) {
+      return jsonError(res,400,'请选择状态并填写 1–200 字处理说明（请勿包含手机号或凭据）。');
+    }
+    const cleanNote=note.trim();
+    const row=db.prepare('SELECT id,owner,category,message,status FROM user_feedback WHERE id=?').get(id);
+    if (!row) return jsonError(res,404,'找不到该条用户反馈。');
+    const now=Date.now();
+    transaction(()=>{
+      db.prepare('UPDATE user_feedback SET status=?,admin_note=?,resolved_at=?,resolved_by=? WHERE id=?')
+        .run(status,cleanNote,status==='resolved'?now:null,req.admin.name,id);
+      recordAudit?.(req.admin,'feedback.resolve','user',row.owner,cleanNote,{feedbackId:id,status});
+    });
+    const updated=db.prepare(`SELECT f.id,f.owner,f.category,f.message,f.created,f.status,f.admin_note AS adminNote,
+      f.resolved_at AS resolvedAt,f.resolved_by AS resolvedBy,coalesce(s.name,'') AS storeName,u.contact_mask AS contactMasked
+      FROM user_feedback f LEFT JOIN stores s ON s.owner=f.owner LEFT JOIN managed_users u ON u.owner=f.owner WHERE f.id=?`).get(id);
+    res.json({item:updated});
+  });
+  accountRouter.post('/account/delete',(req,res)=>{
+    if (req.body?.confirm!=='DELETE_MY_ACCOUNT') return jsonError(res,400,'请先确认注销操作。');
+    const now=Date.now();
+    transaction(()=>{
+      ensure.run(req.owner);
+      for (const table of ['stores','products','studio_drafts','studio_settings','saved_avatars','saved_templates','avatar_profiles']) {
+        if (exists.get(table)) db.prepare(`DELETE FROM ${table} WHERE owner=?`).run(req.owner);
+      }
+      if (exists.get('jobs')) {
+        db.prepare('UPDATE jobs SET deleted_at=? WHERE owner=? AND deleted_at IS NULL').run(now,req.owner);
+        db.prepare("UPDATE jobs SET state='FAILED', error='账号已注销，任务已终止。', updated=? WHERE owner=? AND state NOT IN ('READY','FAILED')").run(now,req.owner);
+      }
+      if (exists.get('image_requests')) {
+        db.prepare("UPDATE image_requests SET state='FAILED', error='账号已注销，生图已终止。' WHERE owner=? AND state NOT IN ('READY','FAILED')").run(req.owner);
+      }
+      if (exists.get('assets')) {
+        db.prepare("UPDATE assets SET kind='archived' WHERE owner=? AND kind != 'archived'").run(req.owner);
+      }
+      db.prepare('UPDATE managed_users SET contact_cipher=NULL,contact_mask=NULL,contact_changed=?,contact_version=contact_version+1,member_plan=NULL,member_until=0,banned=1,version=version+1 WHERE owner=?')
+        .run(now,req.owner);
+      db.prepare('INSERT INTO user_contact_consents(owner,action,source,policy,created) VALUES (?,?,?,?,?)')
+        .run(req.owner,'delete','account-self-service','account-delete-v1',now);
+      recordAudit?.({id:'self-service',name:'user-self-service',role:'admin'},'account.delete','user',req.owner,'用户自主注销账号',{});
+    });
+    res.json({ok:true});
+  });
+  function fulfillSelfService({ owner, kind, skuId, points, reference, requestId, reason }) {
+    const reqKey = String(requestId).toLowerCase();
+    const apply = () => {
+      ensure.run(owner);
+      const user = readUser.get(owner);
+      const now = Date.now();
+      const action = kind === 'membership' ? 'membership.grant' : 'points.credit';
+      const fingerprint = createHash('sha256').update(JSON.stringify([owner, action, reference, reason, kind === 'points' ? points : skuId, 'self-service'])).digest('hex');
+      const byRequest = oldRequest.get(reqKey);
+      const byDoc = oldDocument.get(owner, action, reference);
+      if (byRequest || byDoc) {
+        if ([byRequest, byDoc].some(known => known && known.fingerprint !== fingerprint)) throw new Error('订单请求冲突');
+        if (!byRequest) bindRequest.run(reqKey, byDoc.id);
+        return selfView(owner);
+      }
+      const plan = kind === 'membership' ? plans[skuId] : null;
+      const delta = plan ? plan.points : points;
+      if (!Number.isSafeInteger(delta) || delta <= 0) throw new Error('无效的积分数量');
+      const after = user.points + delta;
+      const docId = addDocument.run(owner, action, reference, reqKey, fingerprint, reason, 'self-service', now).lastInsertRowid;
+      bindRequest.run(reqKey, docId);
+      addPoints.run(docId, owner, delta, after);
+      const extra = { reference, version: user.version + 1, delta, balance: after };
+      if (plan) {
+        const tierRank = { monthly: 1, quarterly: 2, yearly: 3 };
+        const active = user.memberUntil > now;
+        const baseTime = active ? user.memberUntil : now;
+        const nextUntil = endOfTerm(baseTime, plan.months);
+        const nextPlan = active && (tierRank[user.memberPlan] || 0) > (tierRank[skuId] || 0) ? user.memberPlan : skuId;
+        addMember.run(docId, owner, nextPlan, user.memberUntil, nextUntil);
+        db.prepare('UPDATE managed_users SET member_plan=?,member_until=? WHERE owner=?').run(nextPlan, nextUntil, owner);
+        Object.assign(extra, { plan: nextPlan, purchasedPlan: skuId, previousUntil: user.memberUntil, nextUntil });
+      }
+      db.prepare('UPDATE managed_users SET version=version+1 WHERE owner=?').run(owner);
+      recordAudit?.({ id: 'self-service', name: 'self-service', role: 'admin' }, action, 'user', owner, reason, extra);
+      return selfView(owner);
+    };
+    return apply();
+  }
   return {adminRouter,accountRouter,isBanned:owner=>Boolean(banned.get(owner)?.banned),
+    selfView, fulfillSelfService, plans,
     recordLogin(owner){const now=Date.now();record.run(owner,now,now);},
+    recordPhoneLogin(owner, phone){
+      const now = Date.now();
+      record.run(owner, now, now);
+      if (typeof phone !== 'string' || !phonePattern.test(phone)) return;
+      const cur = readUser.get(owner);
+      const mask = phone.slice(0,3) + '****' + phone.slice(-4);
+      if (!cur?.contactMasked) {
+        db.prepare('UPDATE managed_users SET contact_cipher=?,contact_mask=?,contact_changed=?,contact_verified=1,contact_version=contact_version+1 WHERE owner=?')
+          .run(encrypt(owner, phone), mask, now, owner);
+      } else if (!cur.contactVerified && cur.contactMasked === mask) {
+        try {
+          if (decrypt(owner, readPhone.get(owner).contact_cipher) === phone) {
+            db.prepare('UPDATE managed_users SET contact_verified=1 WHERE owner=?').run(owner);
+          }
+        } catch {}
+      }
+    },
     acceptsSession(owner) {
       const user = banned.get(owner);
       if (user) return !user.banned;
